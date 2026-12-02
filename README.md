@@ -63,6 +63,7 @@ token rather than a native coin.
 | Registry                       | `0x06AB8249E0352B82E8B42d3e14ABBd4FA14Fa716` |
 | Fee policy                     | `0x199354b8Bdb4757C1F5B81866e6cf2A503AB7af5` |
 | OUSD                           | `0x20c0000000000000000000006a37da5c996874be` |
+| Taskmarket Diamond             | `0xd9f2210Dcf1AabA46804e83876606E229323F29b` |
 
 ### Tempo Mainnet (4217)
 
