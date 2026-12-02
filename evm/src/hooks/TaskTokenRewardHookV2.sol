@@ -806,6 +806,10 @@ contract TaskTokenRewardHookV2 is ITMPHookV2, Ownable2StepUpgradeable, UUPSUpgra
     ///      WARNING: seed only tasks the previous implementation has not settled. An unpaid
     ///      Bounty or Benchmark state seeded for an Accepted task that the old hook already paid
     ///      looks to `recoverReserve` like a failed onComplete, and it would pay the winners again.
+    ///
+    ///      It carries `RewardState` only, never `releaseProgress`, so a reserve release the
+    ///      previous hook left pending (a `RewardReleaseFailed` not yet retried) cannot follow the
+    ///      task here. Drain every pending release on the previous hook before seeding, then seal.
     function seedRewardStates(bytes32[] calldata taskIds, RewardState[] calldata states) external onlyOwner {
         if (_s().rewardStateSealed) revert RewardStateAlreadySealed();
         if (taskIds.length != states.length) revert SeedLengthMismatch();
