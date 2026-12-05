@@ -15,7 +15,8 @@ created after the rollout get it. On each remote EVM chain a new `SponsoredTaskS
 a new settler-mode factory; the settler it replaces keeps running for the vaults it controls.
 `PayoutGateHook` is redeployed. The Solana Sponsored Tasks program is redeployed, not upgraded in
 place. The fixed `TaskTokenRewardHookV2` (changes 10, 12, 31) and `EpochBudget` (change 25) are
-built and tested but not deployed in this rollout; they ship in a later release.
+built and tested but not deployed in this rollout; they ship in rev032
+([`rev032-reward-hook-epoch-budget-and-campaign-mode.md`](rev032-reward-hook-epoch-budget-and-campaign-mode.md)).
 
 ## Motivation
 

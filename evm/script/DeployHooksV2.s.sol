@@ -232,84 +232,261 @@ contract DeployRewardHookV2 is Script {
 ///      cut the diamond first. When the key does not own the hook (a Safe does), it deploys the
 ///      implementation only and prints the `upgradeToAndCall` call for the owner to execute.
 ///      Required env vars: FORGE_DEV_PRIVATE_KEY, FORGE_REWARD_HOOK_V2_ADDRESS (the existing proxy).
+///      Rev032: before it deploys, it prints the wiring hash: the hash of the hook's owner, vault,
+///      budget, diamond, token, relayer, rate, bonus and split. FORGE_REWARD_HOOK_V2_WIRING passes it
+///      back on a rerun; when set, the live wiring must match it. When the proxy already runs this
+///      build (the implementation has the rev031 zero-age share getter), the script deploys nothing
+///      and only verifies, and then the variable is required. Optional
+///      FORGE_REWARD_HOOK_V2_IMPLEMENTATION reuses an implementation an earlier run deployed, so a
+///      rerun while the owner's call is pending deploys nothing. After an upgrade it applies, it reads
+///      back the implementation slot and the wiring. The implementation links
+///      `LibWithdrawAuthorization`, which forge deploys in its own transaction on every run with
+///      --broadcast, a verify included: verify without --broadcast.
 contract UpgradeRewardHookV2 is Script {
-    function run() external returns (address newImplementation) {
+    bytes32 private constant IMPLEMENTATION_SLOT = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
+
+    struct Wiring {
+        address owner;
+        address vault;
+        address budget;
+        address diamond;
+        address token;
+        address relayer;
+        uint256 dreamsPerUsdc;
+        uint16 bonusBps;
+        uint16 workerSplitBps;
+    }
+
+    function run() external returns (address) {
+        return upgrade(
+            TaskTokenRewardHookV2(vm.envAddress("FORGE_REWARD_HOOK_V2_ADDRESS")),
+            vm.envOr("FORGE_REWARD_HOOK_V2_IMPLEMENTATION", address(0)),
+            vm.envOr("FORGE_REWARD_HOOK_V2_WIRING", bytes32(0))
+        );
+    }
+
+    /// @param pending An implementation an earlier run deployed, or zero to deploy one.
+    /// @param expectedWiring The wiring hash a run before the upgrade printed, or zero.
+    function upgrade(TaskTokenRewardHookV2 hook, address pending, bytes32 expectedWiring)
+        public
+        returns (address newImplementation)
+    {
         uint256 ownerKey = vm.envUint("FORGE_DEV_PRIVATE_KEY");
-        TaskTokenRewardHookV2 hook = TaskTokenRewardHookV2(vm.envAddress("FORGE_REWARD_HOOK_V2_ADDRESS"));
         address diamond = hook.diamond();
         (bool ok, bytes memory ret) = diamond.staticcall(abi.encodeWithSignature("diamondVersion()"));
         require(ok && ret.length == 32 && abi.decode(ret, (uint256)) >= 30, "Reward hook V2: diamond is not at rev030");
         bool senderOwnsHook = hook.owner() == vm.addr(ownerKey);
+        bytes32 wiring = wiringHash(hook);
+        address running = implementationOf(address(hook));
 
+        if (pending != address(0)) {
+            require(pending.code.length != 0, "Reward hook V2: implementation has no code");
+            require(isThisBuild(pending), "Reward hook V2: implementation is not the rev031 build");
+        }
+        if (running == pending || (pending == address(0) && isThisBuild(running))) {
+            require(expectedWiring != bytes32(0), "Reward hook V2: set FORGE_REWARD_HOOK_V2_WIRING to verify");
+            _requireUpgraded(hook, running, expectedWiring);
+            console.log("=== TaskTokenRewardHookV2 already runs", running, "; verified, nothing to do ===");
+            return running;
+        }
+        require(
+            expectedWiring == bytes32(0) || wiring == expectedWiring,
+            "Reward hook V2: wiring differs from FORGE_REWARD_HOOK_V2_WIRING"
+        );
+        console.log("Wiring hash; pass it as FORGE_REWARD_HOOK_V2_WIRING to verify:");
+        console.logBytes32(wiring);
+
+        newImplementation = pending;
         vm.startBroadcast(ownerKey);
-        newImplementation = address(new TaskTokenRewardHookV2());
+        if (newImplementation == address(0)) newImplementation = address(new TaskTokenRewardHookV2());
         if (senderOwnsHook) hook.upgradeToAndCall(newImplementation, "");
         vm.stopBroadcast();
 
         if (senderOwnsHook) {
+            _requireUpgraded(hook, newImplementation, wiring);
             console.log("=== TaskTokenRewardHookV2 in-place upgrade complete ===");
             console.log("Proxy (unchanged):", address(hook));
             console.log("New implementation:", newImplementation);
             return newImplementation;
         }
         console.log("=== TaskTokenRewardHookV2 implementation deployed; upgrade NOT applied ===");
+        console.log("Rerun with FORGE_REWARD_HOOK_V2_IMPLEMENTATION and FORGE_REWARD_HOOK_V2_WIRING to verify");
+        console.log("once the owner executes it.");
         console.log("The hook is owned by", hook.owner(), "(not this key). Propose from that owner:");
         console.log("  to:   ", address(hook));
         console.log("  value: 0");
         console.log("  data:");
         console.logBytes(abi.encodeCall(UUPSUpgradeable.upgradeToAndCall, (newImplementation, "")));
     }
+
+    function implementationOf(address proxy) public view returns (address) {
+        return address(uint160(uint256(vm.load(proxy, IMPLEMENTATION_SLOT))));
+    }
+
+    /// @dev The implementation has immutables (UUPS `__self`), so its code cannot be compared with this
+    ///      build's; the rev031 zero-age share getter, absent from every earlier build, identifies it.
+    function isThisBuild(address implementation) public view returns (bool) {
+        (bool ok, bytes memory ret) =
+            implementation.staticcall(abi.encodeWithSignature("DEFAULT_ZERO_AGE_RESERVE_SHARE_BPS()"));
+        return ok && ret.length == 32;
+    }
+
+    function wiringHash(TaskTokenRewardHookV2 hook) public view returns (bytes32) {
+        return keccak256(abi.encode(_wiring(hook)));
+    }
+
+    function _wiring(TaskTokenRewardHookV2 hook) private view returns (Wiring memory w) {
+        w.owner = hook.owner();
+        w.vault = address(hook.vault());
+        w.budget = address(hook.epochBudget());
+        w.diamond = hook.diamond();
+        w.token = hook.token();
+        w.relayer = hook.authorizedRelayer();
+        w.dreamsPerUsdc = hook.dreamsPerUsdc();
+        w.bonusBps = hook.bonusBps();
+        w.workerSplitBps = hook.workerSplitBps();
+    }
+
+    function _requireUpgraded(TaskTokenRewardHookV2 hook, address implementation, bytes32 expectedWiring) private view {
+        require(implementationOf(address(hook)) == implementation, "Reward hook V2: implementation slot mismatch");
+        require(wiringHash(hook) == expectedWiring, "Reward hook V2: wiring or settings changed across the upgrade");
+    }
 }
 
-/// @notice Rev031: deploys a new EpochBudget with the live one's duration, caps, owner and hook, for a
-///         TaskTokenRewardHookV2 to switch to. EpochBudget is not upgradeable, so a fix to it
-///         (setEpochDuration rolls a lapsed epoch first) needs a new contract. The old budget keeps
-///         its hook: a reservation pinned to it is still released there. The new budget starts with
-///         no usage, so what the current epoch already consumed on the old one does not count against
-///         the new caps; the script prints that amount. When the key does not own the hook (a Safe
-///         does), it prints the `setEpochBudget` call for the owner.
-/// @dev Required env vars: FORGE_DEV_PRIVATE_KEY, FORGE_REWARD_HOOK_V2_ADDRESS (the hook proxy).
+/// @notice Deploys a new EpochBudget with the live one's duration, caps, owner and hook, and switches a
+///         TaskTokenRewardHookV2 to it. EpochBudget is not upgradeable, so a fix to it (rev031:
+///         setEpochDuration rolls a lapsed epoch first) needs a new contract. The old budget keeps its
+///         hook: a reservation pinned to it is still released there. When the key does not own the
+///         hook (a Safe does), it prints the `setEpochBudget` call for the owner.
+/// @dev Usage cannot be carried over: the budget has no setter for usage, the epoch or its start. The
+///      new budget starts empty at its deployment, so what the current epoch consumed on the old one
+///      would not count against the new caps. A switch this script makes is therefore refused while
+///      the old budget's current epoch has global usage, which holds only just after an epoch
+///      boundary, unless FORGE_EPOCH_BUDGET_ALLOW_CARRYOVER is true. The per-task totals stay on the
+///      old budget either way.
+///
+///      Safe to rerun from the same commit and build. The switch counts as made when the hook uses
+///      FORGE_EPOCH_BUDGET_V2_NEW, a budget other than FORGE_EPOCH_BUDGET_V2_OLD, or a budget whose
+///      code, metadata stripped, is this build's. Then the script only verifies: it needs
+///      FORGE_EPOCH_BUDGET_V2_OLD (the budget the hook used before) and checks the live budget's hook,
+///      owner, duration and caps against it. Optional FORGE_EPOCH_BUDGET_V2_NEW reuses a budget an
+///      earlier run deployed (one waiting for the owner's `setEpochBudget`) instead of deploying
+///      another; it must match the live budget.
+///      Required env vars: FORGE_DEV_PRIVATE_KEY, FORGE_REWARD_HOOK_V2_ADDRESS (the hook proxy).
 contract RedeployEpochBudget is Script {
-    function run() external returns (EpochBudget budget) {
+    function run() external returns (EpochBudget) {
+        return redeploy(
+            TaskTokenRewardHookV2(vm.envAddress("FORGE_REWARD_HOOK_V2_ADDRESS")),
+            EpochBudget(vm.envOr("FORGE_EPOCH_BUDGET_V2_NEW", address(0))),
+            EpochBudget(vm.envOr("FORGE_EPOCH_BUDGET_V2_OLD", address(0))),
+            vm.envOr("FORGE_EPOCH_BUDGET_ALLOW_CARRYOVER", false)
+        );
+    }
+
+    /// @param pending A budget an earlier run deployed, or zero to deploy one.
+    /// @param old The budget the hook used before the switch, or zero; required to verify a switch.
+    function redeploy(TaskTokenRewardHookV2 hook, EpochBudget pending, EpochBudget old, bool allowCarryover)
+        public
+        returns (EpochBudget budget)
+    {
         uint256 deployerKey = vm.envUint("FORGE_DEV_PRIVATE_KEY");
         address deployer = vm.addr(deployerKey);
-        TaskTokenRewardHookV2 hook = TaskTokenRewardHookV2(vm.envAddress("FORGE_REWARD_HOOK_V2_ADDRESS"));
         EpochBudget previous = hook.epochBudget();
         require(address(previous).code.length != 0, "Epoch budget: hook has no live budget");
         require(previous.hook() == address(hook), "Epoch budget: live budget does not serve this hook");
+        bool switched = (address(pending) != address(0) && address(previous) == address(pending))
+            || (address(old) != address(0) && address(previous) != address(old)) || isCurrentBuild(address(previous));
+        if (switched) {
+            require(
+                address(pending) == address(0) || address(pending) == address(previous),
+                "Epoch budget: the hook uses neither FORGE_EPOCH_BUDGET_V2_OLD nor FORGE_EPOCH_BUDGET_V2_NEW"
+            );
+            require(address(old) != address(0), "Epoch budget: set FORGE_EPOCH_BUDGET_V2_OLD to verify the switch");
+            require(address(old) != address(previous), "Epoch budget: FORGE_EPOCH_BUDGET_V2_OLD is the live budget");
+            requireCopies(previous, old, address(hook));
+            console.log("=== The hook already uses the new EpochBudget; verified, nothing to do ===");
+            console.log("EpochBudget:", address(previous));
+            return previous;
+        }
         address owner = previous.owner();
         bool senderOwnsHook = hook.owner() == deployer;
+        uint256 carried = previous.globalUsed();
+        if (senderOwnsHook) {
+            require(
+                carried == 0 || allowCarryover,
+                "Epoch budget: the current epoch has usage; switch just after an epoch boundary"
+            );
+        }
+
+        budget = pending;
+        if (address(budget) != address(0)) {
+            require(isCurrentBuild(address(budget)), "Epoch budget: FORGE_EPOCH_BUDGET_V2_NEW is not this build");
+        }
 
         vm.startBroadcast(deployerKey);
-        budget = new EpochBudget(
-            previous.epochDuration(),
-            previous.globalCapUsd(),
-            previous.workerCapUsd(),
-            previous.requesterCapUsd(),
-            previous.maxUsdPerTask(),
-            deployer
-        );
-        budget.setHook(address(hook));
-        if (owner != deployer) budget.transferOwnership(owner);
+        if (address(budget) == address(0)) {
+            budget = new EpochBudget(
+                previous.epochDuration(),
+                previous.globalCapUsd(),
+                previous.workerCapUsd(),
+                previous.requesterCapUsd(),
+                previous.maxUsdPerTask(),
+                deployer
+            );
+            budget.setHook(address(hook));
+            if (owner != deployer) budget.transferOwnership(owner);
+        }
         if (senderOwnsHook) hook.setEpochBudget(address(budget));
         vm.stopBroadcast();
 
-        require(budget.owner() == owner, "Epoch budget: owner is not the live budget's owner");
-        require(budget.hook() == address(hook), "Epoch budget: hook mismatch");
-        console.log("=== EpochBudget redeployed (rev031) ===");
+        requireCopies(budget, previous, address(hook));
+        console.log("=== EpochBudget redeployed ===");
         console.log("Previous EpochBudget:", address(previous));
         console.log("EpochBudget:         ", address(budget));
         console.log("Owner:               ", owner);
-        console.log("Current epoch usage left behind on the previous budget:", previous.globalUsed());
+        console.log("Current epoch usage left behind on the previous budget:", carried);
         if (senderOwnsHook) {
+            require(address(hook.epochBudget()) == address(budget), "Epoch budget: the hook was not switched");
             console.log("The hook now uses the new budget.");
             return budget;
         }
+        console.log("Rerun with FORGE_EPOCH_BUDGET_V2_NEW and FORGE_EPOCH_BUDGET_V2_OLD set to verify once the");
+        console.log("owner executes it.");
+        console.log("Execute just after an epoch boundary, when the previous budget's globalUsed() reads 0.");
         console.log("The hook is owned by", hook.owner(), "(not this key). Propose from that owner:");
         console.log("  to:   ", address(hook));
         console.log("  value: 0");
         console.log("  data:");
         console.logBytes(abi.encodeCall(TaskTokenRewardHookV2.setEpochBudget, (address(budget))));
+    }
+
+    /// @dev EpochBudget has no immutables, so every deployment of one build has the same code. The
+    ///      CBOR metadata (its length is the last two bytes) is stripped, so a rebuild of the same
+    ///      source by the same compiler from another commit still matches.
+    function isCurrentBuild(address budget) public view returns (bool) {
+        return withoutMetadataHash(budget.code) == withoutMetadataHash(type(EpochBudget).runtimeCode);
+    }
+
+    function withoutMetadataHash(bytes memory code) public pure returns (bytes32 hash) {
+        uint256 n = code.length;
+        if (n >= 2) {
+            uint256 metadata = (uint256(uint8(code[n - 2])) << 8) | uint8(code[n - 1]);
+            if (metadata + 2 <= n) n -= metadata + 2;
+        }
+        assembly {
+            hash := keccak256(add(code, 32), n)
+        }
+    }
+
+    function requireCopies(EpochBudget budget, EpochBudget previous, address hook) public view {
+        require(budget.hook() == hook, "Epoch budget: hook mismatch");
+        require(previous.hook() == hook, "Epoch budget: the previous budget no longer serves the hook");
+        require(budget.owner() == previous.owner(), "Epoch budget: owner is not the live budget's owner");
+        require(budget.epochDuration() == previous.epochDuration(), "Epoch budget: duration mismatch");
+        require(budget.globalCapUsd() == previous.globalCapUsd(), "Epoch budget: global cap mismatch");
+        require(budget.workerCapUsd() == previous.workerCapUsd(), "Epoch budget: worker cap mismatch");
+        require(budget.requesterCapUsd() == previous.requesterCapUsd(), "Epoch budget: requester cap mismatch");
+        require(budget.maxUsdPerTask() == previous.maxUsdPerTask(), "Epoch budget: per-task cap mismatch");
     }
 }
 

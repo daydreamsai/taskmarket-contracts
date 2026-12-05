@@ -15,6 +15,8 @@ import { SponsoredTaskFeePolicy } from "../src/hooks/sponsored-task/SponsoredTas
 import { SponsoredTaskRegistry } from "../src/hooks/sponsored-task/SponsoredTaskRegistry.sol";
 import { TaskTokenRewardHookV2 } from "../src/hooks/TaskTokenRewardHookV2.sol";
 import { EpochBudget } from "../src/hooks/EpochBudget.sol";
+import { RewardVault } from "../src/hooks/RewardVault.sol";
+import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {
     DeployPayoutGateHook,
     DeploySponsoredTaskHookV2,
@@ -54,6 +56,11 @@ contract DeployHooksV2ScriptsTest is DiamondTestHelper {
         admin = new HooksV2AdminStandIn();
         vm.setEnv("FORGE_DEV_PRIVATE_KEY", vm.toString(DEPLOYER_KEY));
         vm.setEnv("FORGE_DIAMOND_ADDRESS", vm.toString(address(market)));
+        vm.setEnv("FORGE_REWARD_HOOK_V2_IMPLEMENTATION", vm.toString(address(0)));
+        vm.setEnv("FORGE_REWARD_HOOK_V2_WIRING", vm.toString(bytes32(0)));
+        vm.setEnv("FORGE_EPOCH_BUDGET_V2_NEW", vm.toString(address(0)));
+        vm.setEnv("FORGE_EPOCH_BUDGET_V2_OLD", vm.toString(address(0)));
+        vm.setEnv("FORGE_EPOCH_BUDGET_ALLOW_CARRYOVER", "false");
     }
 
     function test_DeployPayoutGateHook() public {
@@ -261,6 +268,7 @@ contract DeployHooksV2ScriptsTest is DiamondTestHelper {
         vm.expectRevert("Reward hook V2: diamond is not at rev030");
         upgrade.run();
         placeAtVersion(address(market), 30);
+        _markHookAsOlderBuild(hook);
         bytes32 codehash = address(hook).codehash;
         address implementation = upgrade.run();
         // The admin owns the hook, so the script deploys the implementation only; the admin applies it.
@@ -273,6 +281,7 @@ contract DeployHooksV2ScriptsTest is DiamondTestHelper {
 
         // Rev031: a new epoch budget copies the live one and is left for the hook's owner to switch to.
         EpochBudget previous = hook.epochBudget();
+        _markAsOlderBuild(previous);
         EpochBudget budget = new RedeployEpochBudget().run();
         assertTrue(address(budget) != address(previous), "a new budget");
         assertEq(budget.epochDuration(), previous.epochDuration(), "duration");
@@ -287,5 +296,244 @@ contract DeployHooksV2ScriptsTest is DiamondTestHelper {
         vm.prank(address(admin));
         hook.setEpochBudget(address(budget));
         assertEq(address(hook.epochBudget()), address(budget), "the owner switches the hook");
+    }
+
+    /// @dev As DeployRewardHookV2 leaves it, built by hand: per-test env would race the parallel tests.
+    function _deployRewardHook() private returns (TaskTokenRewardHookV2 hook) {
+        MockERC20 dreams = new MockERC20("Dreams", "DREAMS", 18, address(this));
+        RewardVault vault = new RewardVault(address(dreams), address(this));
+        EpochBudget budget = new EpochBudget(604800, 1000e6, 100e6, 100e6, 10e6, address(this));
+        bytes memory init = abi.encodeCall(
+            TaskTokenRewardHookV2.initialize,
+            (
+                address(vault),
+                address(budget),
+                address(market),
+                18,
+                347e18,
+                750,
+                address(dreams),
+                8000,
+                address(0xBEEF),
+                address(admin)
+            )
+        );
+        hook = TaskTokenRewardHookV2(address(new ERC1967Proxy(address(new TaskTokenRewardHookV2()), init)));
+        vault.setHook(address(hook));
+        budget.setHook(address(hook));
+        vault.transferOwnership(address(admin));
+        budget.transferOwnership(address(admin));
+        address[] memory defaults = new address[](1);
+        defaults[0] = address(hook);
+        vm.prank(deployer);
+        ITMPHooksV2(address(market)).setDefaultHooksV2(defaults);
+    }
+
+    /// @dev The key holds the hook, as on Base Sepolia.
+    function _giveHookToDeployer(TaskTokenRewardHookV2 hook) private {
+        vm.prank(address(admin));
+        hook.transferOwnership(deployer);
+        vm.prank(deployer);
+        hook.acceptOwnership();
+    }
+
+    /// @dev Stands in for the live budget's older build: same storage, different code ahead of the
+    ///      metadata, so stripping the metadata still tells the builds apart.
+    function _markAsOlderBuild(EpochBudget budget) private {
+        vm.etch(address(budget), _withBeforeMetadata(address(budget).code, hex"00"));
+    }
+
+    function _withBeforeMetadata(bytes memory code, bytes memory extra) private pure returns (bytes memory) {
+        uint256 metadata = (uint256(uint8(code[code.length - 2])) << 8) | uint8(code[code.length - 1]);
+        uint256 body = code.length - metadata - 2;
+        bytes memory head = new bytes(body);
+        bytes memory tail = new bytes(metadata + 2);
+        for (uint256 i; i < body; ++i) {
+            head[i] = code[i];
+        }
+        for (uint256 i; i < metadata + 2; ++i) {
+            tail[i] = code[body + i];
+        }
+        return bytes.concat(head, extra, tail);
+    }
+
+    /// @dev Stands in for the live hook's older build, which has no zero-age share getter.
+    function _markHookAsOlderBuild(TaskTokenRewardHookV2 hook) private {
+        bytes32 implSlot = bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1);
+        address implementation = address(uint160(uint256(vm.load(address(hook), implSlot))));
+        vm.mockCallRevert(implementation, abi.encodeWithSignature("DEFAULT_ZERO_AGE_RESERVE_SHARE_BPS()"), "");
+    }
+
+    /// @dev Rev032: with the key owning the hook, the upgrade applies and reads back the slot and the
+    ///      wiring; a rerun deploys nothing, with or without the implementation, and needs the wiring.
+    function test_UpgradeRewardHookV2AppliesAndRerunsAsVerify() public {
+        TaskTokenRewardHookV2 hook = _deployRewardHook();
+        _giveHookToDeployer(hook);
+        _markHookAsOlderBuild(hook);
+        address vault = address(hook.vault());
+        address budget = address(hook.epochBudget());
+        bytes32 codehash = address(hook).codehash;
+        UpgradeRewardHookV2 upgrade = new UpgradeRewardHookV2();
+        bytes32 wiring = upgrade.wiringHash(hook);
+
+        vm.expectRevert("Reward hook V2: wiring differs from FORGE_REWARD_HOOK_V2_WIRING");
+        upgrade.upgrade(hook, address(0), keccak256("other"));
+
+        address implementation = upgrade.upgrade(hook, address(0), bytes32(0));
+        assertEq(upgrade.implementationOf(address(hook)), implementation, "applied");
+        assertEq(address(hook).codehash, codehash, "proxy codehash unchanged");
+        assertEq(address(hook.vault()), vault, "vault kept");
+        assertEq(address(hook.epochBudget()), budget, "budget kept");
+        assertEq(hook.zeroAgeReserveShareBps(), hook.DEFAULT_ZERO_AGE_RESERVE_SHARE_BPS(), "default share");
+        ITMPHookV2.Attachment[] memory defaults = ITMPHooksV2(address(market)).getDefaultHooksV2();
+        assertEq(defaults[0].hook, address(hook), "still the default hook");
+
+        uint256 nonce = vm.getNonce(deployer);
+        vm.expectRevert("Reward hook V2: set FORGE_REWARD_HOOK_V2_WIRING to verify");
+        upgrade.upgrade(hook, address(0), bytes32(0));
+        assertEq(upgrade.upgrade(hook, implementation, wiring), implementation, "rerun returns the running one");
+        assertEq(upgrade.upgrade(hook, address(0), wiring), implementation, "rerun without the implementation");
+        assertEq(vm.getNonce(deployer), nonce, "reruns send nothing");
+    }
+
+    /// @dev Rev032: under a Safe, a rerun with the pending implementation deploys nothing until the
+    ///      owner applies it, then verifies the wiring recorded before the upgrade; an address that is
+    ///      not a rev031 build is refused.
+    function test_UpgradeRewardHookV2ResumesASafeProposal() public {
+        TaskTokenRewardHookV2 hook = _deployRewardHook();
+        _markHookAsOlderBuild(hook);
+        UpgradeRewardHookV2 upgrade = new UpgradeRewardHookV2();
+        address before = upgrade.implementationOf(address(hook));
+        bytes32 wiring = upgrade.wiringHash(hook);
+
+        address implementation = upgrade.upgrade(hook, address(0), bytes32(0));
+        assertEq(upgrade.implementationOf(address(hook)), before, "left for the owner");
+
+        uint256 nonce = vm.getNonce(deployer);
+        assertEq(upgrade.upgrade(hook, implementation, wiring), implementation, "the pending one is reused");
+        assertEq(vm.getNonce(deployer), nonce, "no second implementation");
+
+        vm.prank(address(admin));
+        hook.upgradeToAndCall(implementation, "");
+        assertEq(upgrade.upgrade(hook, implementation, wiring), implementation, "verified once applied");
+        assertEq(vm.getNonce(deployer), nonce, "still nothing sent");
+
+        // The Safe's call also moved the vault: the verify compares with the wiring from before.
+        RewardVault otherVault = new RewardVault(hook.token(), address(admin));
+        vm.prank(address(admin));
+        hook.setVault(address(otherVault));
+        vm.expectRevert("Reward hook V2: wiring or settings changed across the upgrade");
+        upgrade.upgrade(hook, implementation, wiring);
+
+        address budget = address(hook.epochBudget());
+        vm.expectRevert("Reward hook V2: implementation is not the rev031 build");
+        upgrade.upgrade(hook, budget, wiring);
+        vm.expectRevert("Reward hook V2: implementation is not the rev031 build");
+        upgrade.upgrade(hook, before, wiring);
+        vm.expectRevert("Reward hook V2: implementation has no code");
+        upgrade.upgrade(hook, address(0xDEAD), wiring);
+    }
+
+    /// @dev Rev032: with the key owning the hook, the switch waits for an epoch boundary, then points
+    ///      the hook at a copy of the live budget and leaves the old one serving it; a rerun only
+    ///      verifies, against the old budget.
+    function test_RedeployEpochBudgetSwitchesAtAnEpochBoundary() public {
+        TaskTokenRewardHookV2 hook = _deployRewardHook();
+        _giveHookToDeployer(hook);
+        EpochBudget previous = hook.epochBudget();
+        _markAsOlderBuild(previous);
+        vm.prank(address(hook));
+        previous.checkAndConsume(keccak256("task"), address(0xA), address(0xB), 5e6);
+        RedeployEpochBudget redeploy = new RedeployEpochBudget();
+        EpochBudget none = EpochBudget(address(0));
+
+        vm.expectRevert("Epoch budget: the current epoch has usage; switch just after an epoch boundary");
+        redeploy.redeploy(hook, none, previous, false);
+        assertEq(address(hook.epochBudget()), address(previous), "not switched mid-epoch");
+
+        vm.warp(previous.epochStart() + previous.epochDuration());
+        EpochBudget budget = redeploy.redeploy(hook, none, previous, false);
+        assertEq(address(hook.epochBudget()), address(budget), "the hook uses the new budget");
+        assertEq(previous.hook(), address(hook), "the old budget still releases its reservations");
+        assertEq(budget.owner(), address(admin), "owned by the live budget's owner");
+        assertEq(budget.epochStart(), block.timestamp, "its first epoch starts at the switch");
+        assertEq(budget.globalUsed(), 0, "nothing was carried, and nothing was lost");
+
+        uint256 nonce = vm.getNonce(deployer);
+        assertEq(address(redeploy.redeploy(hook, none, previous, false)), address(budget), "rerun verifies");
+        assertEq(address(redeploy.redeploy(hook, budget, previous, false)), address(budget), "with NEW too");
+        assertEq(vm.getNonce(deployer), nonce, "rerun sends nothing");
+        vm.expectRevert("Epoch budget: set FORGE_EPOCH_BUDGET_V2_OLD to verify the switch");
+        redeploy.redeploy(hook, none, none, false);
+
+        vm.prank(address(admin));
+        budget.setWorkerCapUsd(1);
+        vm.expectRevert("Epoch budget: worker cap mismatch");
+        redeploy.redeploy(hook, none, previous, false);
+    }
+
+    /// @dev Rev032: a budget from another commit, whose code differs only in its metadata, is still this
+    ///      build; once the hook moved off OLD, a rerun from a different build verifies, never deploys.
+    function test_RedeployEpochBudgetDetectsTheBuildWithoutMetadata() public {
+        TaskTokenRewardHookV2 hook = _deployRewardHook();
+        _giveHookToDeployer(hook);
+        EpochBudget previous = hook.epochBudget();
+        RedeployEpochBudget redeploy = new RedeployEpochBudget();
+        bytes memory code = address(previous).code;
+        bytes memory otherCommit = bytes.concat(code);
+        otherCommit[otherCommit.length - 10] = bytes1(uint8(otherCommit[otherCommit.length - 10]) ^ 0xff);
+        vm.etch(address(0xB0D6E7), otherCommit);
+        assertTrue(redeploy.isCurrentBuild(address(0xB0D6E7)), "metadata does not count");
+
+        _markAsOlderBuild(previous);
+        EpochBudget budget = redeploy.redeploy(hook, EpochBudget(address(0)), previous, false);
+        _markAsOlderBuild(budget);
+        assertFalse(redeploy.isCurrentBuild(address(budget)), "as a different compiler would see it");
+        uint256 nonce = vm.getNonce(deployer);
+        assertEq(address(redeploy.redeploy(hook, EpochBudget(address(0)), previous, false)), address(budget));
+        assertEq(vm.getNonce(deployer), nonce, "no third budget");
+    }
+
+    /// @dev Rev032: the carryover override switches mid-epoch, leaving that epoch's usage behind.
+    function test_RedeployEpochBudgetCarryoverOverride() public {
+        TaskTokenRewardHookV2 hook = _deployRewardHook();
+        _giveHookToDeployer(hook);
+        EpochBudget previous = hook.epochBudget();
+        _markAsOlderBuild(previous);
+        vm.prank(address(hook));
+        previous.checkAndConsume(keccak256("task"), address(0xA), address(0xB), 5e6);
+        EpochBudget budget =
+            new RedeployEpochBudget().redeploy(hook, EpochBudget(address(0)), EpochBudget(address(0)), true);
+        assertEq(address(hook.epochBudget()), address(budget));
+        assertEq(budget.globalUsed(), 0, "the old epoch's usage does not count on the new budget");
+        assertEq(previous.globalUsed(), 5e6, "it stays on the old one");
+    }
+
+    /// @dev Rev032: under a Safe, a rerun with the pending budget deploys nothing; one whose caps differ
+    ///      from the live budget is refused; after the owner switches, a rerun naming another budget is.
+    function test_RedeployEpochBudgetResumesASafeProposal() public {
+        TaskTokenRewardHookV2 hook = _deployRewardHook();
+        EpochBudget previous = hook.epochBudget();
+        _markAsOlderBuild(previous);
+        RedeployEpochBudget redeploy = new RedeployEpochBudget();
+
+        EpochBudget budget = redeploy.redeploy(hook, EpochBudget(address(0)), previous, false);
+        assertEq(address(hook.epochBudget()), address(previous), "left for the owner");
+        uint256 nonce = vm.getNonce(deployer);
+        assertEq(address(redeploy.redeploy(hook, budget, previous, false)), address(budget), "pending reused");
+        assertEq(vm.getNonce(deployer), nonce, "no second budget");
+
+        EpochBudget wrong = new EpochBudget(604800, 1, 1, 1, 1, address(admin));
+        vm.prank(address(admin));
+        wrong.setHook(address(hook));
+        vm.expectRevert("Epoch budget: global cap mismatch");
+        redeploy.redeploy(hook, wrong, previous, false);
+
+        vm.prank(address(admin));
+        hook.setEpochBudget(address(budget));
+        assertEq(address(redeploy.redeploy(hook, budget, previous, false)), address(budget), "verified once switched");
+        assertEq(vm.getNonce(deployer), nonce, "still nothing sent");
+        vm.expectRevert("Epoch budget: the hook uses neither FORGE_EPOCH_BUDGET_V2_OLD nor FORGE_EPOCH_BUDGET_V2_NEW");
+        redeploy.redeploy(hook, wrong, previous, false);
     }
 }
