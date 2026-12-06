@@ -221,6 +221,9 @@ contract WorkerFacet {
             }
             if (worker != task.worker) revert ITMPCore.WorkerMismatch();
             _recordDelivery(taskId, task, deliverable, s);
+        } else {
+            // Rev032: a campaign takes entries through enterCampaign.
+            revert ITMPCore.InvalidMode();
         }
 
         ITMPCore.TaskEvaluatorConfig storage evalCfg = s.taskEvaluatorConfigs[taskId];

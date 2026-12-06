@@ -7,7 +7,14 @@ import { LibTaskMarket } from "./LibTaskMarket.sol";
 import { IReputationRegistry } from "../interfaces/IReputationRegistry.sol";
 import { ITMPReputation } from "../interfaces/ITMPReputation.sol";
 import { ITMPFeedback } from "../interfaces/ITMPFeedback.sol";
-import { TMP_BOUNTY, TMP_CLAIM, TMP_PITCH, TMP_BENCHMARK, TMP_AUCTION } from "../interfaces/ITMPModes.sol";
+import {
+    TMP_BOUNTY,
+    TMP_CLAIM,
+    TMP_PITCH,
+    TMP_BENCHMARK,
+    TMP_AUCTION,
+    TMP_CAMPAIGN
+} from "../interfaces/ITMPModes.sol";
 
 /// @title LibFeedback -- rev025: the only caller of the ERC-8004 reputation registry's giveFeedback
 /// @notice Every requester and worker feedback value is looked up here: the owner-set value for
@@ -156,6 +163,7 @@ library LibFeedback {
         if (mode == TMP_PITCH) return "tmp.mode.pitch";
         if (mode == TMP_BENCHMARK) return "tmp.mode.benchmark";
         if (mode == TMP_AUCTION) return "tmp.mode.auction";
+        if (mode == TMP_CAMPAIGN) return "tmp.mode.campaign";
         return "";
     }
 }

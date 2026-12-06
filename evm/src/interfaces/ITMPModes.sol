@@ -22,6 +22,10 @@ bytes4 constant TMP_BENCHMARK = bytes4(keccak256("TMP.mode.benchmark"));
 /// @dev bytes4(keccak256("TMP.mode.auction"))
 bytes4 constant TMP_AUCTION = bytes4(keccak256("TMP.mode.auction"));
 
+/// @dev bytes4(keccak256("TMP.mode.campaign")). Rev032: a fixed unit price paid to many entrants
+///      out of one draining budget; created and settled only through CampaignFacet.
+bytes4 constant TMP_CAMPAIGN = bytes4(keccak256("TMP.mode.campaign"));
+
 // ---------------------------------------------------------------------------
 // Auction subtype selectors
 // ---------------------------------------------------------------------------

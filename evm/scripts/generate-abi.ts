@@ -48,6 +48,8 @@ const DIAMOND_FACETS = [
   // but it emits the V1 hook events (HookRegistered, HookCallFailed) and raises the hook errors
   // the indexer and the backend's error map read, so its ABI belongs in the union.
   "HookDispatchFacet.sol/HookDispatchFacet.json",
+  // rev032: campaign mode.
+  "CampaignFacet.sol/CampaignFacet.json",
 ];
 
 // Standalone contracts deployed at their own addresses. The indexer polls each of

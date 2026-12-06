@@ -19,10 +19,12 @@ import { SettlementFacet } from "../src/facets/SettlementFacet.sol";
 import { FeedbackFacet } from "../src/facets/FeedbackFacet.sol";
 import { HookDispatchFacet } from "../src/facets/HookDispatchFacet.sol";
 import { HooksV2Facet } from "../src/facets/HooksV2Facet.sol";
+import { CampaignFacet } from "../src/facets/CampaignFacet.sol";
 import { DeployTarget } from "./lib/DeployTarget.sol";
 import { FacetSelectors } from "./lib/FacetSelectors.sol";
 import { DeployFundingPool } from "./lib/DeployFundingPool.sol";
 import { WinnerCap } from "./lib/WinnerCap.sol";
+import { CampaignBatchCap } from "./lib/CampaignBatchCap.sol";
 import { ITMPProject } from "../src/interfaces/ITMPProject.sol";
 
 /// @title DiamondDeploy — deploy TaskMarket Diamond proxy + all facets
@@ -132,6 +134,12 @@ contract DiamondDeploy is Script {
             AdminFacet(address(diamond)).setMaxSubmissionWinners(winnerCap);
         }
 
+        // rev032: the per-chain campaign batch cap, as the rev032 upgrade sets it.
+        uint16 campaignCap = CampaignBatchCap.forChain(block.chainid);
+        if (campaignCap != 0) {
+            CampaignFacet(address(diamond)).setMaxCampaignBatch(campaignCap);
+        }
+
         vm.stopBroadcast();
 
         if (forwarder == address(0)) {
@@ -154,6 +162,7 @@ contract DiamondDeploy is Script {
         console.log("ProjectFacet:       ", cuts[12].facetAddress);
         console.log("HookDispatchFacet:  ", cuts[13].facetAddress);
         console.log("HooksV2Facet:       ", cuts[14].facetAddress);
+        console.log("CampaignFacet:      ", cuts[15].facetAddress);
         console.log("FundingPool implementation:", poolImpl);
         console.log("FundingPool proxy:         ", pool);
         deployed = address(diamond);
@@ -170,7 +179,7 @@ contract DiamondDeploy is Script {
         address rating,
         address registry
     ) internal returns (IDiamondCut.FacetCut[] memory cuts) {
-        cuts = new IDiamondCut.FacetCut[](15);
+        cuts = new IDiamondCut.FacetCut[](16);
         cuts[0] = IDiamondCut.FacetCut(cut, IDiamondCut.FacetCutAction.Add, FacetSelectors.cutFacetSelectors());
         cuts[1] = IDiamondCut.FacetCut(loupe, IDiamondCut.FacetCutAction.Add, FacetSelectors.loupeFacetSelectors());
         cuts[2] = IDiamondCut.FacetCut(admin, IDiamondCut.FacetCutAction.Add, FacetSelectors.adminFacetSelectors());
@@ -190,6 +199,14 @@ contract DiamondDeploy is Script {
         cuts[12] = _projectCut();
         cuts[13] = _hookDispatchCut();
         cuts[14] = _hooksV2Cut();
+        cuts[15] = _campaignCut();
+    }
+
+    /// @dev rev032: campaign mode. Its own frame keeps _buildCuts under the stack limit.
+    function _campaignCut() internal returns (IDiamondCut.FacetCut memory) {
+        return IDiamondCut.FacetCut(
+            address(new CampaignFacet()), IDiamondCut.FacetCutAction.Add, FacetSelectors.campaignFacetSelectors()
+        );
     }
 
     /// @dev rev028: the internal hook dispatch. Its own frame keeps _buildCuts under the stack limit.

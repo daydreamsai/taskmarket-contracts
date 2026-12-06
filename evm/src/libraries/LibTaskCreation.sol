@@ -16,6 +16,7 @@ import {
     TMP_PITCH,
     TMP_BENCHMARK,
     TMP_AUCTION,
+    TMP_CAMPAIGN,
     TMP_AUCTION_DUTCH,
     TMP_AUCTION_ENGLISH,
     TMP_AUCTION_REVERSE_DUTCH,
@@ -60,6 +61,29 @@ library LibTaskCreation {
         _announceAndBook(s, taskId, requester, reservedWorker);
     }
 
+    /// @notice Rev032: validates and records a campaign task for `requester` and checks its funding.
+    ///         CampaignFacet writes the campaign's configuration, then calls attachAndBook. A
+    ///         campaign has no evaluator and no reserved worker.
+    function recordCampaign(
+        AppStorage storage s,
+        address requester,
+        ITMPCore.TaskConfig calldata config,
+        ITMPCore.TaskContent calldata content,
+        ITMPCore.TaskTerms memory terms
+    ) internal returns (bytes32 taskId) {
+        taskId = _initTask(requester, config, content, terms, false, true, s);
+        LibGuards._requireFunding(s, config.reward);
+    }
+
+    /// @notice Rev032: the end of a campaign's creation, as for any task: attach its hooks (running
+    ///         beforeCreate), emit the creation events and book its escrow.
+    function attachAndBook(AppStorage storage s, bytes32 taskId, address requester, ITMPCore.HookConfig calldata hooks)
+        internal
+    {
+        LibHooks._attach(taskId, hooks);
+        _announceAndBook(s, taskId, requester, address(0));
+    }
+
     /// @notice The id the next task created for `requester` will get. Rev028: createProjectTask
     ///         records the creator against it before the hooks run, so a checkFund hook can see who
     ///         actually called.
@@ -77,7 +101,7 @@ library LibTaskCreation {
         ITMPCore.TaskTerms memory terms,
         address reservedWorker
     ) private returns (bytes32 taskId) {
-        taskId = _initTask(requester, config, content, terms, reservedWorker != address(0), s);
+        taskId = _initTask(requester, config, content, terms, reservedWorker != address(0), false, s);
         if (reservedWorker != address(0)) _reserve(taskId, requester, reservedWorker, config.duration, terms, s);
     }
 
@@ -100,14 +124,18 @@ library LibTaskCreation {
         ITMPCore.TaskContent calldata content,
         ITMPCore.TaskTerms memory terms,
         bool reserved,
+        bool campaign,
         AppStorage storage s
     ) private returns (bytes32 taskId) {
         if (requester == address(0)) revert ITMPCore.InvalidRequester();
         if (config.reward == 0) revert ITMPCore.RewardMustBeGreaterThanZero();
         if (config.duration == 0) revert ITMPCore.DurationMustBeGreaterThanZero();
         if (config.duration > MAX_TASK_DURATION) revert ITMPCore.DurationTooLong();
-        if (!(config.mode == TMP_BOUNTY || config.mode == TMP_CLAIM || config.mode == TMP_PITCH
-                    || config.mode == TMP_BENCHMARK || config.mode == TMP_AUCTION)) {
+        // Rev032: a campaign is created only through recordCampaign (`campaign`), and nothing else is.
+        if (campaign
+                ? config.mode != TMP_CAMPAIGN
+                : !(config.mode == TMP_BOUNTY || config.mode == TMP_CLAIM || config.mode == TMP_PITCH
+                        || config.mode == TMP_BENCHMARK || config.mode == TMP_AUCTION)) {
             revert ITMPCore.InvalidMode();
         }
         if (config.mode == TMP_AUCTION) {

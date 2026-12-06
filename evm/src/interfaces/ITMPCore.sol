@@ -348,7 +348,8 @@ interface ITMPCore is IERC165 {
     }
 
     /// @notice Worker performance statistics.
-    /// @dev avgRating = ratedTasks > 0 ? (totalStars * 100) / ratedTasks : 0
+    /// @dev Each rating is 0-100. avgRating = ratedTasks > 0 ? (totalStars * 10) / ratedTasks : 0, on the
+    ///      0-1000 scale getAverageRating returns and a Proven campaign's minAvgRating uses.
     struct WorkerStats {
         uint256 completedTasks;
         uint256 ratedTasks;

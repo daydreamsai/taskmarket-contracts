@@ -7,6 +7,7 @@ import { ITMPFeedback } from "../interfaces/ITMPFeedback.sol";
 import { ITMPEscrow } from "../interfaces/ITMPEscrow.sol";
 import { ITMPProject } from "../interfaces/ITMPProject.sol";
 import { ITMPHookV2 } from "../interfaces/ITMPHookV2.sol";
+import { ITMPCampaign } from "../interfaces/ITMPCampaign.sol";
 
 /// @notice Unified application storage for all TaskMarket Diamond facets.
 ///         Stored at a fixed keccak256 slot; new fields must only be appended.
@@ -164,6 +165,14 @@ struct AppStorage {
     // LibTaskMarket._maxSubmissionWinners substitutes MAX_SUBMISSION_WINNERS, so a diamond upgraded
     // into rev030 keeps the cap it had. Appended at the end per the storage-layout rule.
     uint16 maxSubmissionWinners;
+    // Rev032: campaign mode, kept by CampaignFacet. campaigns holds each campaign's configuration
+    // and counters; campaignEntries each worker's entry. maxCampaignBatch is the owner-set cap on
+    // the entries one settle or reject batch may name on this chain, from 1 to
+    // LibCampaign.MAX_CAMPAIGN_BATCH; zero means "never set" and reads as the constant. Appended
+    // at the end per the storage-layout rule.
+    mapping(bytes32 => ITMPCampaign.Campaign) campaigns;
+    mapping(bytes32 => mapping(address => ITMPCampaign.CampaignEntry)) campaignEntries;
+    uint16 maxCampaignBatch;
 }
 
 library LibAppStorage {

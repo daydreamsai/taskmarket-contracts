@@ -16,6 +16,7 @@ import { FeedbackFacet } from "../../src/facets/FeedbackFacet.sol";
 import { ProjectFacet } from "../../src/facets/ProjectFacet.sol";
 import { HookDispatchFacet } from "../../src/facets/HookDispatchFacet.sol";
 import { HooksV2Facet } from "../../src/facets/HooksV2Facet.sol";
+import { CampaignFacet } from "../../src/facets/CampaignFacet.sol";
 import { ITMPDiamond } from "../../src/interfaces/ITMPDiamond.sol";
 import { ITMPTerms } from "../../src/interfaces/ITMPTerms.sol";
 import { ITMPReservation } from "../../src/interfaces/ITMPReservation.sol";
@@ -752,6 +753,31 @@ library FacetSelectors {
     function _single(bytes4 sel) private pure returns (bytes4[] memory s) {
         s = new bytes4[](1);
         s[0] = sel;
+    }
+
+    /// @dev rev032: campaign mode. Every selector is new in rev032.
+    function campaignFacetSelectors() internal pure returns (bytes4[] memory s) {
+        s = new bytes4[](15);
+        s[0] = CampaignFacet.createCampaign.selector;
+        s[1] = CampaignFacet.enterCampaign.selector;
+        s[2] = CampaignFacet.settleCampaign.selector;
+        s[3] = CampaignFacet.rejectCampaignEntries.selector;
+        s[4] = CampaignFacet.setCampaignPaused.selector;
+        s[5] = CampaignFacet.setCampaignSettler.selector;
+        s[6] = CampaignFacet.topUpCampaign.selector;
+        s[7] = CampaignFacet.closeCampaign.selector;
+        s[8] = CampaignFacet.finishCampaign.selector;
+        s[9] = CampaignFacet.getCampaign.selector;
+        s[10] = CampaignFacet.getCampaignEntry.selector;
+        s[11] = CampaignFacet.campaignUnitsLeft.selector;
+        s[12] = CampaignFacet.MAX_CAMPAIGN_BATCH.selector;
+        s[13] = CampaignFacet.maxCampaignBatch.selector;
+        s[14] = CampaignFacet.setMaxCampaignBatch.selector;
+    }
+
+    /// @dev rev032: every selector rev032 Adds (the whole CampaignFacet).
+    function selectorsAddedRev032() internal pure returns (bytes4[] memory s) {
+        s = campaignFacetSelectors();
     }
 
     /// @dev rev028: Task Hook V2 views, owner settings, per-action data and the settlement record.

@@ -4,7 +4,7 @@ pragma solidity ^0.8.24;
 import { LibSettlement } from "./LibSettlement.sol";
 import { AppStorage } from "./LibAppStorage.sol";
 import { ITMPCore } from "../interfaces/ITMPCore.sol";
-import { TMP_AUCTION, TMP_CLAIM } from "../interfaces/ITMPModes.sol";
+import { TMP_AUCTION, TMP_CAMPAIGN, TMP_CLAIM } from "../interfaces/ITMPModes.sol";
 import { LibProject } from "./LibProject.sol";
 
 /// @title LibTerms -- rev025 settlement terms: the single reader and validation
@@ -14,15 +14,21 @@ import { LibProject } from "./LibProject.sol";
 library LibTerms {
     /// @notice Reverts TermsFrozen once a worker is committed (claimed, selected, or past
     ///         delivery) or a Bounty or Benchmark submission is active. A bid alone commits no one.
+    ///         Rev032: a campaign's terms are fixed from creation; its budget grows only through
+    ///         topUpCampaign.
     function requireTermsOpen(AppStorage storage s, bytes32 taskId, ITMPCore.Task storage task) internal view {
-        ITMPCore.TaskStatus st = task.status;
         if (
-            st == ITMPCore.TaskStatus.Claimed || st == ITMPCore.TaskStatus.WorkerSelected
-                || st == ITMPCore.TaskStatus.PendingApproval || st == ITMPCore.TaskStatus.Review
-                || st == ITMPCore.TaskStatus.Appealing || st == ITMPCore.TaskStatus.Disputed
-                || s.taskActiveSubmissionCount[taskId] > 0
+            (1 << uint8(task.status)) & FROZEN_STATUSES != 0 || s.taskActiveSubmissionCount[taskId] > 0
+                || task.mode == TMP_CAMPAIGN
         ) revert ITMPCore.TermsFrozen();
     }
+
+    /// @dev One bit per TaskStatus that commits a worker: Claimed, WorkerSelected, PendingApproval,
+    ///      Review, Appealing and Disputed.
+    uint256 private constant FROZEN_STATUSES = (1 << uint8(ITMPCore.TaskStatus.Claimed))
+        | (1 << uint8(ITMPCore.TaskStatus.WorkerSelected)) | (1 << uint8(ITMPCore.TaskStatus.PendingApproval))
+        | (1 << uint8(ITMPCore.TaskStatus.Review)) | (1 << uint8(ITMPCore.TaskStatus.Appealing))
+        | (1 << uint8(ITMPCore.TaskStatus.Disputed));
 
     /// @dev Rev027: version 2 adds acceptWindowSecs. A task created before rev027 keeps reading 1,
     ///      with acceptWindowSecs zero, which is exactly what version 2 means for a task with no

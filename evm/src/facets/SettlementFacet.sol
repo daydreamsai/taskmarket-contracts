@@ -13,9 +13,17 @@ import { LibTaskMarket } from "../libraries/LibTaskMarket.sol";
 import { LibReview } from "../libraries/LibReview.sol";
 import { LibTerms } from "../libraries/LibTerms.sol";
 import { LibFeedback } from "../libraries/LibFeedback.sol";
+import { LibCampaign } from "../libraries/LibCampaign.sol";
 import { ITMPCore } from "../interfaces/ITMPCore.sol";
 import { ITMPEvaluator } from "../interfaces/ITMPEvaluator.sol";
-import { TMP_BOUNTY, TMP_CLAIM, TMP_PITCH, TMP_BENCHMARK, TMP_AUCTION } from "../interfaces/ITMPModes.sol";
+import {
+    TMP_BOUNTY,
+    TMP_CLAIM,
+    TMP_PITCH,
+    TMP_BENCHMARK,
+    TMP_AUCTION,
+    TMP_CAMPAIGN
+} from "../interfaces/ITMPModes.sol";
 
 /// @title SettlementFacet -- rev025 settlement terms and the settlement calls that read them
 /// @notice Holds the per-task settlement terms surface (normalization of pre-rev025 tasks and the
@@ -29,6 +37,7 @@ contract SettlementFacet {
     bytes4 private constant PITCH = TMP_PITCH;
     bytes4 private constant BENCHMARK = TMP_BENCHMARK;
     bytes4 private constant AUCTION = TMP_AUCTION;
+    bytes4 private constant CAMPAIGN = TMP_CAMPAIGN;
 
     // -------------------------------------------------------------------------
     // Terms
@@ -287,6 +296,8 @@ contract SettlementFacet {
         if (task.requester == address(0)) revert ITMPCore.TaskDoesNotExist();
         LibGuards._requireRequester(s, taskId, requester);
         if (task.status != ITMPCore.TaskStatus.Open) revert ITMPCore.TaskNotOpen();
+        // Rev032: a campaign ends through closeCampaign, which holds back a unit per pending entry.
+        if (task.mode == CAMPAIGN) revert ITMPCore.InvalidMode();
         if (task.mode == AUCTION) {
             if (s.taskBids[taskId].length != 0) revert ITMPCore.BidsExist();
         }
@@ -360,6 +371,10 @@ contract SettlementFacet {
         // Rev027: an open task with a reserved worker can be refunded once its accept-by time has
         // passed (a lapse), even before its expiry.
         if (block.timestamp <= task.expiryTime && !_lapsed(taskId, task, s)) revert ITMPCore.TaskNotYetExpired();
+        // Rev032: a campaign's entries can still be settled for its settle grace after expiry.
+        if (task.mode == CAMPAIGN && block.timestamp <= LibCampaign.graceEnd(s, taskId)) {
+            revert ITMPCore.TaskNotYetExpired();
+        }
         if (task.status == ITMPCore.TaskStatus.Accepted) revert ITMPCore.TaskAlreadyAccepted();
         if (task.status == ITMPCore.TaskStatus.Cancelled) revert ITMPCore.TaskIsCancelled();
         // Expired is a status this function sets itself, so it must be as terminal here as
@@ -714,6 +729,11 @@ contract SettlementFacet {
         }
 
         emit ITMPCore.TaskExpired(taskId, task.requester, refundAmount);
+
+        // Rev032: a campaign that paid any entry gives its requester one completed feedback.
+        if (task.mode == CAMPAIGN && s.campaigns[taskId].settledCount != 0) {
+            LibFeedback.requester(s, taskId, task.requester, requesterAgentId, LibFeedback.COMPLETED, task.mode);
+        }
 
         // Rev027: reservation feedback to the worker. An unclaimed task lapsed; a claimed one with
         // no delivery was accepted and never delivered.

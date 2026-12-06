@@ -81,6 +81,37 @@ contract FacetSelectorsTest is Test {
         _check("projectSelectorsAddedRev031", FacetSelectors.projectSelectorsAddedRev031());
         _check("selectorsAddedRev031", FacetSelectors.selectorsAddedRev031());
         _check("selectorsRemovedRev031", FacetSelectors.selectorsRemovedRev031());
+        _check("campaignFacetSelectors", FacetSelectors.campaignFacetSelectors());
+        _check("selectorsAddedRev032", FacetSelectors.selectorsAddedRev032());
+    }
+
+    /// @dev rev032 Adds the campaign selectors to a diamond that routes every other current list, so
+    ///      none may collide with a selector another facet serves.
+    function testCampaignSelectorsCollideWithNoOtherFacet() public pure {
+        bytes4[] memory added = FacetSelectors.selectorsAddedRev032();
+        bytes4[][] memory others = new bytes4[][](15);
+        others[0] = FacetSelectors.cutFacetSelectors();
+        others[1] = FacetSelectors.loupeFacetSelectors();
+        others[2] = FacetSelectors.adminFacetSelectors();
+        others[3] = FacetSelectors.coreFacetSelectors();
+        others[4] = FacetSelectors.auctionFacetSelectors();
+        others[5] = FacetSelectors.acceptFacetSelectorsRev028();
+        others[6] = FacetSelectors.evalFacetSelectors();
+        others[7] = FacetSelectors.ratingFacetSelectors();
+        others[8] = FacetSelectors.registryFacetSelectors();
+        others[9] = FacetSelectors.settlementFacetSelectors();
+        others[10] = FacetSelectors.feedbackFacetSelectors();
+        others[11] = FacetSelectors.workerFacetSelectors();
+        others[12] = FacetSelectors.projectFacetSelectors();
+        others[13] = FacetSelectors.hookDispatchFacetSelectors();
+        others[14] = FacetSelectors.hooksV2FacetSelectors();
+        for (uint256 i; i < added.length; ++i) {
+            for (uint256 k; k < others.length; ++k) {
+                for (uint256 j; j < others[k].length; ++j) {
+                    require(added[i] != others[k][j], "campaign selector collides with a routed one");
+                }
+            }
+        }
     }
 
     /// @dev rev031 Removes the terms-only grantOperator by its written-out signature; these are the ids
