@@ -2,12 +2,22 @@
 
 ## Status
 
-Implemented; not deployed on any chain. It follows rev031. Changes 1 and 2 deploy contract code that
-rev031 built and tested but did not deploy: the `TaskTokenRewardHookV2` implementation with rev031
-changes 10, 12 and 31, and the `EpochBudget` with rev031 change 25. Neither changes the diamond or
-`AppStorage`. Both concern only chains where the DREAMS reward hook is live (Base and Base Sepolia);
-DREAMS does not exist on Tempo. Change 3, campaign mode, is the facet cut this revision carries
-(`Rev032Upgrade`), on every chain; it appends three fields to `AppStorage`.
+Implemented and deployed on 2026-12-07 on Base (8453), Tempo (4217), Base Sepolia (84532) and
+Tempo Moderato (42431); each diamond reads `diamondVersion()` 32. It follows rev031. On Base the
+reward hook proxy was upgraded in place and its EpochBudget switched to the new budget (deployed in
+block 67330777, switched in block 67335322); Base Sepolia's EpochBudget is switched too. Changes 1 and 2 deploy
+contract code that rev031 built and tested but did not deploy: the `TaskTokenRewardHookV2`
+implementation with rev031 changes 10, 12 and 31, and the `EpochBudget` with rev031 change 25.
+Neither changes the diamond or `AppStorage`. Both concern only chains where the DREAMS reward hook is
+live (Base and Base Sepolia); DREAMS does not exist on Tempo. Change 3, campaign mode, is the facet
+cut this revision carries (`Rev032Upgrade`), on every chain; it appends three fields to `AppStorage`.
+
+| Chain                | CampaignFacet                                | `maxCampaignBatch()` | Reward hook (V2 proxy)                                                      |
+| -------------------- | -------------------------------------------- | -------------------- | --------------------------------------------------------------------------- |
+| Base 8453            | `0x85c5e9eB662133f4D1FD6625AAc60D391ae3cE56` | 250                  | Upgraded in place; EpochBudget `0xAFA6408e8F59CCC6bC08963c3B367669dF7Db0Bd` |
+| Tempo 4217           | `0x777f42F367f23cAd65993d8d3b996E06b9A003fF` | 80                   | None (DREAMS does not exist on Tempo)                                       |
+| Base Sepolia 84532   | `0xF0890Bb690594066AcCc67E7d99DBF040ff75735` | 250                  | EpochBudget `0x38a0882bABBca17129cC91a979fc42a104A391eE`                    |
+| Tempo Moderato 42431 | `0x38a0882bABBca17129cC91a979fc42a104A391eE` | 80                   | None                                                                        |
 
 ## Motivation
 
