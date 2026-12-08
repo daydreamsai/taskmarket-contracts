@@ -950,6 +950,8 @@ contract SponsoredTaskHookV2 is BaseTMPHookV2, ReentrancyGuard, Ownable2StepUpgr
                 _settlementTermsHash(market, taskId)
             )
         );
+        // The terms hash binds who holds the reservation, not its accept-by deadline.
+        // slither-disable-next-line unused-return
         (address reserved,) = market.getReservation(taskId);
         return reserved == address(0)
             ? h

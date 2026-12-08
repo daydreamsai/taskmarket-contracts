@@ -282,6 +282,8 @@ contract AdminFacet is Initializable {
     ///         Rev031: a value above the effective termsBounds maxWindowSecs is rejected too, since
     ///         no appeal window could then satisfy both and no evaluator could be configured.
     function setMinAppealWindowSecs(uint32 newMinimum) external onlyOwner {
+        // Only the upper window bound applies to the appeal-window minimum.
+        // slither-disable-next-line unused-return
         (, uint32 maxWindow,,) = LibTerms.bounds(LibAppStorage.appStorage());
         if (newMinimum == 0 || newMinimum > maxWindow) revert ITMPCore.InvalidMinAppealWindow();
         LibAppStorage.appStorage().minAppealWindowSecs = newMinimum;

@@ -404,6 +404,10 @@ contract CampaignFacet is ITMPCampaign {
         if (task.reward < c.unitGross || (c.closingUntil != 0 && c.pending == 0)) {
             _end(s, taskId, task, c);
         } else if (moved) {
+            // A settle batch is a partial draw on the budget, not a forfeit: it only joins the task's
+            // running settlement totals. No afterForfeit is due; _end dispatches afterComplete or
+            // afterCancel with the whole record, so the returned totals are not needed here.
+            // slither-disable-next-line unused-return
             LibSettlement.forfeit(s, taskId);
         }
         LibEscrow.release(s, taskId, balanceBefore);
@@ -469,6 +473,8 @@ contract CampaignFacet is ITMPCampaign {
         uint256 balanceBefore = LibEscrow.balance(s);
 
         uint256 unitGross = c.unitGross;
+        // Floors the reward to whole units on purpose; the remainder is refunded below.
+        // slither-disable-next-line divide-before-multiply
         uint256 units = task.reward / unitGross;
         uint256 pending = c.pending;
         uint256 held = (pending < units ? pending : units) * unitGross;
@@ -476,6 +482,8 @@ contract CampaignFacet is ITMPCampaign {
         task.reward = held;
         if (refund != 0 && !LibProject.payRequester(s, taskId, refund)) revert ITMPCore.RefundFailed();
 
+        // Stays 0 when nothing is held, which CampaignClosed reports as no settle window.
+        // slither-disable-next-line uninitialized-local
         uint256 settleUntil;
         if (held != 0) {
             uint32 w = LibTerms.terms(s, taskId).decisionWindowSecs;
@@ -491,6 +499,10 @@ contract CampaignFacet is ITMPCampaign {
         if (held == 0) {
             _end(s, taskId, task, c);
         } else if (refund != 0) {
+            // A close that holds units back refunds part of the budget without ending the task: it
+            // only joins the running settlement totals. No afterForfeit is due; _end dispatches
+            // afterComplete or afterCancel with the whole record, so the returned totals are unused.
+            // slither-disable-next-line unused-return
             LibSettlement.forfeit(s, taskId);
         }
         LibEscrow.release(s, taskId, balanceBefore);
@@ -529,6 +541,8 @@ contract CampaignFacet is ITMPCampaign {
         emit CampaignEnded(taskId, status, refund);
         if (paidAny) {
             LibFeedback.requester(s, taskId, task.requester, 0, LibFeedback.COMPLETED, TMP_CAMPAIGN);
+            // A campaign ends without a verdict; completion hooks get the empty one.
+            // slither-disable-next-line uninitialized-local
             ITMPCore.Verdict memory none;
             LibHooks._onCompleteHooks(taskId, s, none);
         } else {
