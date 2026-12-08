@@ -371,4 +371,231 @@ contract TaskTokenRewardHookV2Test is DiamondTestHelper {
         vm.expectRevert(abi.encodeWithSelector(TaskTokenRewardHookV2.ReleaseNotDue.selector, taskId));
         hook2.recoverReserve(taskId);
     }
+
+    // -------------------------------------------------------------------------
+    // After rev032: a recovered completion is sized as of the settlement; a side that would be
+    // credited nothing counts as a zero multiplier; the dependency setters refuse a non-contract.
+    // -------------------------------------------------------------------------
+
+    function _defaultRamp() internal {
+        vm.prank(owner);
+        hook2.setRamp(
+            [uint40(2 weeks), uint40(4 weeks), uint40(8 weeks)], [uint16(0), uint16(2500), uint16(5000), uint16(10_000)]
+        );
+    }
+
+    function _globalUsed() internal view returns (uint256) {
+        return hook2.epochBudget().globalUsed();
+    }
+
+    /// @dev A fresh pair settles a Bounty after expiry with the reward hook skipped for gas, then
+    ///      recovers nine weeks later: the recovery credits what the settlement would have, nothing.
+    function test_RecoverAfterGasSkippedSettlementUsesTheSettlementAge() public {
+        _defaultRamp();
+        _freshWorkerBounty(worker);
+        bytes32 taskId = _create(TMP_BOUNTY, _one(address(hook2)), "");
+        _assignEvaluator(taskId);
+        _relay(worker, 0, abi.encodeCall(market.submitWork, (taskId, WORK)));
+        _evaluate(taskId, _awards1(worker, 50e6));
+        vm.warp(vm.getBlockTimestamp() + 4 days);
+
+        uint256 control = vm.snapshotState();
+        market.finalizeVerdict(taskId);
+        assertTrue(_paid(taskId), "a full-gas settlement runs the hook");
+        assertEq(hook2.claimable(worker), 0, "a fresh pair is credited nothing at settlement");
+        assertEq(_globalUsed(), 0, "and spends no budget");
+        vm.revertToState(control);
+
+        _settleWithHookSkipped(taskId);
+        vm.warp(vm.getBlockTimestamp() + 9 weeks);
+        hook2.recoverReserve{ gas: 3_000_000 }(taskId);
+        assertTrue(_paid(taskId), "recovered once");
+        assertEq(hook2.claimable(worker), 0, "worker sized at the settlement age");
+        assertEq(hook2.claimable(requester), 0, "requester sized at the settlement age");
+        assertEq(_globalUsed(), 0, "no budget spent");
+    }
+
+    /// @dev The same recovery for an aged pair still pays what the settlement would have.
+    function test_RecoverAfterGasSkippedSettlementPaysAnAgedPair() public {
+        _defaultRamp();
+        _freshWorkerBounty(worker);
+        vm.warp(vm.getBlockTimestamp() + 9 weeks);
+        bytes32 taskId = _create(TMP_BOUNTY, _one(address(hook2)), "");
+        _assignEvaluator(taskId);
+        _relay(worker, 0, abi.encodeCall(market.submitWork, (taskId, WORK)));
+        _evaluate(taskId, _awards1(worker, 50e6));
+        vm.warp(vm.getBlockTimestamp() + 4 days);
+        _settleWithHookSkipped(taskId);
+        vm.warp(vm.getBlockTimestamp() + 9 weeks);
+        hook2.recoverReserve{ gas: 3_000_000 }(taskId);
+        assertEq(hook2.claimable(worker), 5e18 * 8000 / 10000, "full multiplier at the settlement age");
+    }
+
+    /// @dev Without a readable settlement time the recovery of an unreserved bonus is refused.
+    function test_RecoverRefusesABonusWithoutASettlementTime() public {
+        _defaultRamp();
+        bytes32 taskId = _create(TMP_BOUNTY, _one(address(hook2)), "");
+        _assignEvaluator(taskId);
+        _relay(worker, 0, abi.encodeCall(market.submitWork, (taskId, WORK)));
+        _evaluate(taskId, _awards1(worker, 50e6));
+        vm.warp(vm.getBlockTimestamp() + 4 days);
+        _settleWithHookSkipped(taskId);
+        ITMPHookV2.SettlementAmounts memory none;
+        vm.mockCall(address(market), abi.encodeCall(ITMPHooksV2.getTaskSettlement, (taskId)), abi.encode(none));
+        vm.expectRevert(abi.encodeWithSelector(TaskTokenRewardHookV2.SettlementTimeUnknown.selector, taskId));
+        hook2.recoverReserve{ gas: 3_000_000 }(taskId);
+        vm.clearMockedCalls();
+        assertFalse(_paid(taskId), "still recoverable");
+    }
+
+    /// @dev A settlement record shorter than the struct reads as unknown: the unreserved recovery is
+    ///      refused cleanly rather than reverting on the copy.
+    function test_RecoverRefusesABonusOnAShortSettlementRecord() public {
+        _defaultRamp();
+        bytes32 taskId = _create(TMP_BOUNTY, _one(address(hook2)), "");
+        _assignEvaluator(taskId);
+        _relay(worker, 0, abi.encodeCall(market.submitWork, (taskId, WORK)));
+        _evaluate(taskId, _awards1(worker, 50e6));
+        vm.warp(vm.getBlockTimestamp() + 4 days);
+        _settleWithHookSkipped(taskId);
+        vm.mockCall(
+            address(market), abi.encodeCall(ITMPHooksV2.getTaskSettlement, (taskId)), abi.encode(uint256(1), uint256(1))
+        );
+        vm.expectRevert(abi.encodeWithSelector(TaskTokenRewardHookV2.SettlementTimeUnknown.selector, taskId));
+        hook2.recoverReserve{ gas: 3_000_000 }(taskId);
+    }
+
+    /// @dev A Claim task whose afterComplete failed, with an aged requester and a fresh worker, then
+    ///      held nine weeks: the recovered reservation credits the worker at its settlement age.
+    function _heldClaimWithAgedRequester() internal returns (bytes32 taskId) {
+        _defaultRewardHook();
+        _defaultRamp();
+        _create(TMP_CLAIM, new address[](0), "");
+        vm.warp(vm.getBlockTimestamp() + 9 weeks);
+        taskId = _claimTaskWith(new address[](0));
+        assertEq(_reserve(taskId), FULL_BONUS, "reserved for an aged requester");
+        vm.mockCallRevert(address(hook2), abi.encodeWithSelector(ITMPHookV2.afterComplete.selector), "");
+        _relay(requester, 0, abi.encodeCall(market.acceptSubmission, (taskId, worker, WORK, 0)));
+        vm.clearMockedCalls();
+        assertFalse(_paid(taskId), "afterComplete failed");
+        vm.warp(vm.getBlockTimestamp() + 9 weeks);
+    }
+
+    function test_RecoverHeldReservationUsesTheSettlementAge() public {
+        bytes32 taskId = _heldClaimWithAgedRequester();
+        hook2.recoverReserve(taskId);
+        assertTrue(_paid(taskId), "paid once");
+        assertEq(hook2.claimable(worker), 0, "a worker fresh at settlement is credited nothing");
+        assertEq(hook2.claimable(requester), FULL_BONUS - FULL_BONUS * 8000 / 10000, "requester share");
+    }
+
+    function test_RecoverReleasesAHeldReservationOnAShortSettlementRecord() public {
+        bytes32 taskId = _heldClaimWithAgedRequester();
+        vm.mockCall(
+            address(market), abi.encodeCall(ITMPHooksV2.getTaskSettlement, (taskId)), abi.encode(uint256(1), uint256(1))
+        );
+        hook2.recoverReserve(taskId);
+        _assertReleased(taskId);
+    }
+
+    function test_RecoverReleasesAHeldReservationWhenTheRecordReverts() public {
+        bytes32 taskId = _heldClaimWithAgedRequester();
+        vm.mockCallRevert(address(market), abi.encodeCall(ITMPHooksV2.getTaskSettlement, (taskId)), "");
+        hook2.recoverReserve(taskId);
+        _assertReleased(taskId);
+    }
+
+    function _assertReleased(bytes32 taskId) internal view {
+        assertEq(_reserve(taskId), 0, "reservation released");
+        assertEq(hook2.claimable(worker), 0, "worker not paid");
+        assertEq(hook2.claimable(requester), 0, "requester not paid");
+    }
+
+    /// @dev Finds the least gas at which finalizeVerdict settles; at that limit the best-effort
+    ///      after-callback is skipped. Searched rather than fixed so a compiler change cannot move it.
+    function _settleWithHookSkipped(bytes32 taskId) internal {
+        bytes memory call = abi.encodeCall(market.finalizeVerdict, (taskId));
+        for (uint256 g = 200_000; g < 3_000_000; g += 10_000) {
+            uint256 snap = vm.snapshotState();
+            (bool ok,) = address(market).call{ gas: g }(call);
+            if (ok) {
+                assertEq(uint8(market.getTask(taskId).status), uint8(ITMPCore.TaskStatus.Accepted), "settled");
+                assertFalse(_paid(taskId), "the hook was skipped");
+                return;
+            }
+            vm.revertToState(snap);
+        }
+        revert("no gas limit settled");
+    }
+
+    /// @dev An aged requester whose wallet is banned and a fresh worker are both credited nothing,
+    ///      so the Bounty payout spends no budget and moves no vault tokens.
+    function test_BannedAgedRequesterAndFreshWorkerSpendNothing() public {
+        _defaultRamp();
+        _create(TMP_BOUNTY, _one(address(hook2)), "");
+        vm.warp(vm.getBlockTimestamp() + 9 weeks);
+        vm.prank(owner);
+        hook2.banWallet(requester);
+        uint256 vaultBefore = dreams.balanceOf(address(hook2.vault()));
+        _freshWorkerBounty(address(0xC9));
+        assertEq(_globalUsed(), 0, "no budget spent");
+        assertEq(dreams.balanceOf(address(hook2.vault())), vaultBefore, "no vault tokens moved");
+    }
+
+    /// @dev With the whole bonus split to the worker, an aged requester gets a zero share, so a fresh
+    ///      worker's Bounty spends nothing.
+    function test_ZeroShareAgedRequesterAndFreshWorkerSpendNothing() public {
+        _defaultRamp();
+        _create(TMP_BOUNTY, _one(address(hook2)), "");
+        vm.warp(vm.getBlockTimestamp() + 9 weeks);
+        vm.prank(owner);
+        hook2.setWorkerSplitBps(10_000);
+        uint256 vaultBefore = dreams.balanceOf(address(hook2.vault()));
+        _freshWorkerBounty(address(0xC9));
+        assertEq(_globalUsed(), 0, "no budget spent");
+        assertEq(dreams.balanceOf(address(hook2.vault())), vaultBefore, "no vault tokens moved");
+    }
+
+    /// @dev Control: an aged, unbanned requester with a share still pays a fresh worker's Bounty.
+    function test_AgedRequesterWithAShareStillSpendsForAFreshWorker() public {
+        _defaultRamp();
+        _create(TMP_BOUNTY, _one(address(hook2)), "");
+        vm.warp(vm.getBlockTimestamp() + 9 weeks);
+        _freshWorkerBounty(address(0xC9));
+        assertGt(_globalUsed(), 0, "budget spent");
+        assertEq(hook2.claimable(requester), 10e18 - 10e18 * 8000 / 10000, "requester credited");
+    }
+
+    function _freshWorkerBounty(address w) internal {
+        bytes32 b = _create(TMP_BOUNTY, _one(address(hook2)), "");
+        _relay(w, 0, abi.encodeCall(market.submitWork, (b, WORK)));
+        _relay(requester, 0, abi.encodeCall(market.acceptSubmission, (b, w, WORK, 0)));
+        assertEq(hook2.claimable(w), 0, "a fresh worker is credited nothing");
+    }
+
+    function test_SetEpochBudgetRefusesANonContract() public {
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(TaskTokenRewardHookV2.NotAContract.selector, address(0x1234)));
+        hook2.setEpochBudget(address(0x1234));
+    }
+
+    function test_SetEpochBudgetRefusesABudgetServingAnotherHook() public {
+        EpochBudget other = new EpochBudget(7 days, 1, 1, 1, 1, owner);
+        vm.prank(owner);
+        other.setHook(address(0xDEAD));
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(TaskTokenRewardHookV2.EpochBudgetHookMismatch.selector, address(0xDEAD)));
+        hook2.setEpochBudget(address(other));
+        vm.prank(owner);
+        other.setHook(address(hook2));
+        vm.prank(owner);
+        hook2.setEpochBudget(address(other));
+        assertEq(address(hook2.epochBudget()), address(other));
+    }
+
+    function test_SetDiamondRefusesANonContract() public {
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(TaskTokenRewardHookV2.NotAContract.selector, address(0x1234)));
+        hook2.setDiamond(address(0x1234));
+    }
 }

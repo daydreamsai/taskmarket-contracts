@@ -11,6 +11,7 @@ implementation with rev031 changes 10, 12 and 31, and the `EpochBudget` with rev
 Neither changes the diamond or `AppStorage`. Both concern only chains where the DREAMS reward hook is
 live (Base and Base Sepolia); DREAMS does not exist on Tempo. Change 3, campaign mode, is the facet
 cut this revision carries (`Rev032Upgrade`), on every chain; it appends three fields to `AppStorage`.
+Changes 4 to 7 are not part of the rev032 cut: they are a hook-only upgrade made after rev032 went live.
 
 | Chain                | CampaignFacet                                | `maxCampaignBatch()` | Reward hook (V2 proxy)                                                      |
 | -------------------- | -------------------------------------------- | -------------------- | --------------------------------------------------------------------------- |
@@ -348,17 +349,92 @@ campaign smoke test checks it against receipts on the local Tempo stack.
 `CampaignToppedUp`, `CampaignClosed`, `CampaignEnded` and `MaxCampaignBatchUpdated`. No
 `TaskCompleted` is emitted per entry.
 
+## Hook-only upgrade after rev032 went live
+
+Found by a security review of the whole revision, after rev032 went live on Base and Tempo mainnet
+(2026-12-07). These changes are not part of the rev032 cut. The diamond is unchanged: there is no
+facet cut and no `diamondVersion` bump. Changes 4, 6 and 7 ship by upgrading the reward hook proxy
+(`TaskTokenRewardHookV2`, UUPS) to a new implementation; change 5 is in the `RedeployEpochBudget`
+script. None touches `AppStorage` or the hook's `HookStorage`, and the hook upgrade needs no
+initializer.
+
+### 4. A recovered completion is sized as of the settlement
+
+**Defect.** Some completion paths call `afterComplete` best effort and skip it when the transaction
+has too little gas for the hook's budget: `finalizeVerdict` after expiry, `resolveDispute`,
+`settleLapsedReview` and campaign settlement. The sender picks the gas limit, so the diamond can
+settle a task while the reward hook is skipped. `recoverReserve` is permissionless with no time
+limit, and it sized the bonus with the wallets' ages read at recovery. A fresh requester and worker
+could settle a Bounty now with the hook skipped, then recover weeks later at a full age multiplier:
+past the zero-age rule and the age ramp, with epoch budget spent on a pair that would have been
+paid nothing.
+
+**Fix.** For a task now Accepted, `recoverReserve` reads the diamond's settlement record
+(`getTaskSettlement`, written by every terminal transition since rev028, so for a terminal Accepted
+task at its acceptance) and computes the age multipliers and the zero-multiplier check as of its
+`settledAt`, for both the unreserved Bounty and
+Benchmark path and a reservation an unpaid acceptance left held. The recovery then credits what the
+skipped `afterComplete` would have credited at settlement time. Without a readable acceptance time an
+unreserved bonus is refused (`SettlementTimeUnknown(taskId)`, the task stays recoverable) and a held
+reservation is released rather than paid; `block.timestamp` is never used for a recovered bonus. The
+rate, bonus % and epoch budget are still those at recovery.
+
+### 5. The epoch budget switch is verified against the chain on both ownership paths
+
+**Defect.** `RedeployEpochBudget` read the old budget's `globalUsed()` before its broadcast, and its
+checks after the broadcast read simulated state, so the carry-over guard held only in simulation. A
+claim mined before the switch (or before a Safe executes it) consumes old-budget capacity the new
+budget never sees, so the epoch of the switch could emit up to the global cap again.
+
+**Fix.** The verify run, a separate run against the chain once the switch is mined (with
+`FORGE_EPOCH_BUDGET_V2_OLD` and `FORGE_EPOCH_BUDGET_V2_NEW`), is required on both paths: the script
+says so and prints both addresses after a switch it makes itself as well as after printing the Safe
+call. The verify run reads the old budget's `globalUsed()`, which is exact once the hook has
+switched. When it is above zero it prints the amount and the global cap to set, and fails until the
+new budget's global cap is at most the old cap less that amount. Once the old budget's epoch ends its
+usage reads zero and the verify run accepts the lowered cap or the old one (see below for when to
+restore it); a new global cap above the old one always fails. The other copied settings must still match.
+
+The two budgets' epochs do not align: each starts at its own deployment, so the old epoch's end
+falls inside one of the new budget's epochs. Keep the lowered global cap until the new budget's epoch
+that contains the old epoch's end has rolled over, not just until the old budget's `globalUsed()`
+reads zero. Per-worker and per-requester usage carries across the switch the same way: what a
+wallet consumed on the old budget this epoch does not count against its caps on the new one. An on-chain bound on the switch
+(`setEpochBudget(new, maxCarried)`) was not added: the verify run covers both paths without an ABI
+change.
+
+### 6. `setEpochBudget` and `setDiamond` refuse an address that cannot serve the hook
+
+**Defect.** Both accepted any address. A budget with no code makes `beforeClaim` revert for every
+zero-age pair and every Bounty `afterComplete` revert.
+
+**Fix.** Both revert `NotAContract(address)` for an address with no code, and `setEpochBudget`
+reverts `EpochBudgetHookMismatch(hook)` unless the budget's `hook()` is the hook proxy, so the new
+budget's `setHook` comes first. `initialize` is unchanged.
+
+### 7. A banned wallet or a zero split share counts as a zero multiplier
+
+**Defect.** The rev031 zero-age gate looked only at age. An aged requester that is banned, or that
+gets no share because `workerSplitBps` is 10000 (or an aged worker at a split of 0), is credited
+nothing, yet it let a fresh counterpart's Bounty payout spend epoch budget and move vault tokens,
+and a reservation skip the zero-age share.
+
+**Fix.** The gate treats a side as a zero multiplier when its wallet is banned or its split share is
+zero, as `_creditWithSplit` already credits it. Every wallet's credited amount is unchanged; only
+budget and vault tokens that would have been credited to no one are no longer spent. A reservation
+for such a pair is limited by the zero-age reservation share, as for two zero-age wallets.
+
 ## What is cut, upgraded in place and redeployed
 
-| Component                  | Rev032                                                              |
-| -------------------------- | ------------------------------------------------------------------- |
-| Diamond facets             | `CampaignFacet` added; Core, Evaluator, Settlement, Worker replaced |
-| `TaskTokenRewardHookV2`    | Upgraded in place through its UUPS proxy (change 1)                 |
-| `LibWithdrawAuthorization` | Deployed once, linked into the hook implementation (change 1)       |
-| `EpochBudget`              | Redeployed; the hook is switched to it; the old one kept (change 2) |
-| `RewardVault`              | Unchanged                                                           |
-| Backend config             | `DREAMS_EPOCH_BUDGET_V2_ADDRESS_<chainId>` and its seed block       |
-| Hook registry manifest     | The reward hook's implementation and source commit                  |
+| Component                  | Rev032                                                                                                  |
+| -------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Diamond facets             | `CampaignFacet` added; Core, Evaluator, Settlement, Worker replaced                                     |
+| `TaskTokenRewardHookV2`    | Upgraded in place through its UUPS proxy (change 1; again, after rev032 went live, for changes 4, 6, 7) |
+| `LibWithdrawAuthorization` | Deployed once, linked into the hook implementation (change 1)                                           |
+| `EpochBudget`              | Redeployed; the hook is switched to it; the old one kept (change 2)                                     |
+| `RewardVault`              | Unchanged                                                                                               |
+| Backend config             | `DREAMS_EPOCH_BUDGET_V2_ADDRESS_<chainId>` and its seed block                                           |
+| Hook registry manifest     | The reward hook's implementation and source commit                                                      |
 
 ## Storage and layout
 
@@ -370,13 +446,15 @@ campaign smoke test checks it against receipts on the local Tempo stack.
   per entry: the payout address and the entry state) and `maxCampaignBatch` (`uint16`, zero meaning
   unset). `appstorage-layout.snapshot.json` is refreshed with them. Changes 1 and 2 leave it as it is.
 - `TaskTokenRewardHookV2`: the two rev031 fields appended to `HookStorage` (change 1). No other field
-  moves.
+  moves. Changes 4, 6 and 7 add no field.
 - `EpochBudget`: a new deployment with the same layout; no state carries over (change 2).
 
 ## API changes
 
 None from changes 1 and 2 beyond those listed in rev031 for the hook (`setZeroAgeReserveShareBps`,
 `zeroAgeReserveShareBps`, `DEFAULT_ZERO_AGE_RESERVE_SHARE_BPS`) and the budget (no ABI change).
+Changes 4 and 6 add the hook errors `SettlementTimeUnknown(bytes32)`, `NotAContract(address)` and
+`EpochBudgetHookMismatch(address)`; no selector changes.
 
 Change 3 adds `ITMPCampaign`, served by `CampaignFacet`: `createCampaign`, `enterCampaign`,
 `settleCampaign`, `rejectCampaignEntries`, `setCampaignPaused`, `setCampaignSettler`,
@@ -428,6 +506,17 @@ The two steps are independent; step 2 waits for an epoch boundary, so it usually
   leaves that usage on the old budget; under a Safe a rerun reuses the pending budget, one whose caps
   differ is refused, a rerun after the owner switches only verifies, and one naming another budget
   is refused.
+- `evm/test/TaskTokenRewardHookV2.t.sol` (changes 4, 6, 7): a fresh pair settles a Bounty with a
+  50 USDC evaluator award after expiry at the least gas that settles, so the hook is skipped, and
+  `recoverReserve` nine weeks later credits nothing and spends no budget, as a full-gas settlement
+  does; an aged pair recovers its full bonus; a recovery without a readable settlement time is
+  refused; a banned aged requester, or one with a zero share, beside a fresh worker spends no budget
+  or vault tokens, while an aged requester with a share still does; `setEpochBudget` refuses an
+  address with no code and a budget serving another hook, and `setDiamond` an address with no code.
+  `evm/test/DeployHooksV2Scripts.t.sol` (change 5): on both ownership paths, usage the old budget
+  took after the pre-broadcast check fails the verify run until the new global cap is lowered by it,
+  passes once lowered and once the old epoch ends with the cap restored, and a cap above the old one
+  fails.
 - The behaviour of the code these changes deploy is tested as listed in rev031 (changes 10, 12, 25
   and 31).
 - `evm/test/Campaign.t.sol` (change 3): creation (the snapshotted gross, the rounded-up fee, every
@@ -460,23 +549,25 @@ The two steps are independent; step 2 waits for an epoch boundary, so it usually
 
 ## Affected files
 
-| File (under `packages/contracts/`)                                    | Change                                                                                                         |
-| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `evm/script/DeployHooksV2.s.sol`                                      | `UpgradeRewardHookV2` resume and read-back (1); `RedeployEpochBudget` boundary check, resume and read-back (2) |
-| `evm/test/DeployHooksV2Scripts.t.sol`                                 | Script tests (1, 2)                                                                                            |
-| `evm/src/facets/CampaignFacet.sol`                                    | New (3)                                                                                                        |
-| `evm/src/interfaces/ITMPCampaign.sol`                                 | New (3)                                                                                                        |
-| `evm/src/libraries/LibCampaign.sol`                                   | New: minimum price, batch ceiling and cap, settle grace, Proven check (3)                                      |
-| `evm/src/interfaces/ITMPModes.sol`                                    | `TMP_CAMPAIGN` (3)                                                                                             |
-| `evm/src/libraries/LibAppStorage.sol`                                 | Three appended fields (3)                                                                                      |
-| `evm/src/libraries/LibTaskCreation.sol`                               | `recordCampaign` and `attachAndBook`; the mode check takes the campaign arm only from them (3)                 |
-| `evm/src/libraries/LibTerms.sol`                                      | `requireTermsOpen` refuses a campaign; its status check reads one bit mask (3)                                 |
-| `evm/src/libraries/LibFeedback.sol`                                   | `tmp.mode.campaign` tag (3)                                                                                    |
-| `evm/src/facets/SettlementFacet.sol`                                  | `cancelTask` refuses a campaign; `refundExpired` waits for its settle grace and sends its feedback (3)         |
-| `evm/src/facets/WorkerFacet.sol`                                      | `submitWork` refuses any mode it does not handle (3)                                                           |
-| `evm/src/interfaces/ITMPCore.sol`                                     | `WorkerStats` rating scale comment (3)                                                                         |
-| `evm/src/libraries/LibRevision.sol`                                   | `CURRENT_REVISION` 32 (3)                                                                                      |
-| `evm/script/upgrades/Rev032Upgrade.s.sol`                             | New (3)                                                                                                        |
-| `evm/script/lib/CampaignBatchCap.sol`                                 | New: the Tempo cap (3)                                                                                         |
-| `evm/script/DiamondDeploy.s.sol`, `evm/script/lib/FacetSelectors.sol` | `CampaignFacet` and the Tempo cap on a fresh deploy (3)                                                        |
-| `evm/test/Campaign*.t.sol`, `evm/test/Rev032Upgrade.t.sol`            | Tests (3)                                                                                                      |
+| File (under `packages/contracts/`)                                    | Change                                                                                                                              |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `evm/script/DeployHooksV2.s.sol`                                      | `UpgradeRewardHookV2` resume and read-back (1); `RedeployEpochBudget` boundary check, resume and read-back (2), on-chain verify (5) |
+| `evm/test/DeployHooksV2Scripts.t.sol`                                 | Script tests (1, 2, 5)                                                                                                              |
+| `evm/src/hooks/TaskTokenRewardHookV2.sol`                             | Recovery at the settlement time (4); setter checks (6); the zero-multiplier gate (7)                                                |
+| `evm/test/TaskTokenRewardHookV2.t.sol`                                | Hook tests (4, 6, 7)                                                                                                                |
+| `evm/src/facets/CampaignFacet.sol`                                    | New (3)                                                                                                                             |
+| `evm/src/interfaces/ITMPCampaign.sol`                                 | New (3)                                                                                                                             |
+| `evm/src/libraries/LibCampaign.sol`                                   | New: minimum price, batch ceiling and cap, settle grace, Proven check (3)                                                           |
+| `evm/src/interfaces/ITMPModes.sol`                                    | `TMP_CAMPAIGN` (3)                                                                                                                  |
+| `evm/src/libraries/LibAppStorage.sol`                                 | Three appended fields (3)                                                                                                           |
+| `evm/src/libraries/LibTaskCreation.sol`                               | `recordCampaign` and `attachAndBook`; the mode check takes the campaign arm only from them (3)                                      |
+| `evm/src/libraries/LibTerms.sol`                                      | `requireTermsOpen` refuses a campaign; its status check reads one bit mask (3)                                                      |
+| `evm/src/libraries/LibFeedback.sol`                                   | `tmp.mode.campaign` tag (3)                                                                                                         |
+| `evm/src/facets/SettlementFacet.sol`                                  | `cancelTask` refuses a campaign; `refundExpired` waits for its settle grace and sends its feedback (3)                              |
+| `evm/src/facets/WorkerFacet.sol`                                      | `submitWork` refuses any mode it does not handle (3)                                                                                |
+| `evm/src/interfaces/ITMPCore.sol`                                     | `WorkerStats` rating scale comment (3)                                                                                              |
+| `evm/src/libraries/LibRevision.sol`                                   | `CURRENT_REVISION` 32 (3)                                                                                                           |
+| `evm/script/upgrades/Rev032Upgrade.s.sol`                             | New (3)                                                                                                                             |
+| `evm/script/lib/CampaignBatchCap.sol`                                 | New: the Tempo cap (3)                                                                                                              |
+| `evm/script/DiamondDeploy.s.sol`, `evm/script/lib/FacetSelectors.sol` | `CampaignFacet` and the Tempo cap on a fresh deploy (3)                                                                             |
+| `evm/test/Campaign*.t.sol`, `evm/test/Rev032Upgrade.t.sol`            | Tests (3)                                                                                                                           |

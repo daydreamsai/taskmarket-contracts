@@ -6009,6 +6009,17 @@ export const TaskTokenRewardHookV2ABI = [
   },
   {
     "type": "error",
+    "name": "EpochBudgetHookMismatch",
+    "inputs": [
+      {
+        "name": "hook",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "FailedCall",
     "inputs": []
   },
@@ -6061,6 +6072,17 @@ export const TaskTokenRewardHookV2ABI = [
         "name": "taskId",
         "type": "bytes32",
         "internalType": "bytes32"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "NotAContract",
+    "inputs": [
+      {
+        "name": "target",
+        "type": "address",
+        "internalType": "address"
       }
     ]
   },
@@ -6176,6 +6198,17 @@ export const TaskTokenRewardHookV2ABI = [
     "type": "error",
     "name": "SeedLengthMismatch",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "SettlementTimeUnknown",
+    "inputs": [
+      {
+        "name": "taskId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ]
   },
   {
     "type": "error",

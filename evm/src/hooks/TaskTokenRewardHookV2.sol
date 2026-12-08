@@ -12,6 +12,7 @@ import { UUPSUpgradeable } from "openzeppelin-contracts-upgradeable/contracts/pr
 import { ITMPHookV2 } from "../interfaces/ITMPHookV2.sol";
 import { ITMPCore } from "../interfaces/ITMPCore.sol";
 import { ITMPDiamond } from "../interfaces/ITMPDiamond.sol";
+import { ITMPHooksV2 } from "../interfaces/ITMPHooksV2.sol";
 
 import { TMP_AUCTION, TMP_BENCHMARK, TMP_BOUNTY, TMP_CLAIM, TMP_PITCH } from "../interfaces/ITMPModes.sol";
 import { IRewardVault } from "../interfaces/IRewardVault.sol";
@@ -370,6 +371,9 @@ contract TaskTokenRewardHookV2 is ITMPHookV2, Ownable2StepUpgradeable, UUPSUpgra
     error ReleaseNotDue(bytes32 taskId);
     error NothingToRecover(bytes32 taskId);
     error InsufficientRecoveryGas(bytes32 taskId);
+    error NotAContract(address target);
+    error EpochBudgetHookMismatch(address hook);
+    error SettlementTimeUnknown(bytes32 taskId);
 
     /// @dev The check is a function rather than inline modifier code: the modifier guards every V2
     ///      callback, and one shared copy keeps the hook under EIP-170's size limit (rev031).
@@ -554,7 +558,7 @@ contract TaskTokenRewardHookV2 is ITMPHookV2, Ownable2StepUpgradeable, UUPSUpgra
                 && state.rewardUsd != 0
         ) {
             state.paid = true;
-            _payBounty(taskId, ctx.requester, awards);
+            _payBounty(taskId, ctx.requester, awards, block.timestamp);
             return;
         }
         _releaseReserve(taskId);
@@ -600,6 +604,9 @@ contract TaskTokenRewardHookV2 is ITMPHookV2, Ownable2StepUpgradeable, UUPSUpgra
     ///      or could not pay). An Accepted task whose reservation is still held is paid rather
     ///      than released when the vault can pay. A task that is claimed, selected, under review
     ///      or paid out is never released.
+    ///      A bonus paid here is sized with the wallets' ages as of the diamond's settlement time, as
+    ///      the skipped afterComplete would have sized it; without a readable settlement time an
+    ///      unreserved bonus is refused and a reservation is released rather than paid.
     function recoverReserve(bytes32 taskId) external {
         // A settlement still dispatching hooks holds the diamond's lock and has set Accepted before
         // checkComplete runs, so its reservation is not yet due; a finished one has released it.
@@ -613,6 +620,7 @@ contract TaskTokenRewardHookV2 is ITMPHookV2, Ownable2StepUpgradeable, UUPSUpgra
         bool due = status == ITMPCore.TaskStatus.Cancelled || status == ITMPCore.TaskStatus.Expired || reopened
             || unpaidAccept;
         if (!due) revert ReleaseNotDue(taskId);
+        uint256 settledAt = status == ITMPCore.TaskStatus.Accepted ? _settledAt(taskId) : 0;
 
         if (
             status == ITMPCore.TaskStatus.Accepted && (task.mode == TMP_BOUNTY || task.mode == TMP_BENCHMARK)
@@ -633,14 +641,15 @@ contract TaskTokenRewardHookV2 is ITMPHookV2, Ownable2StepUpgradeable, UUPSUpgra
                 }
             }
             if (bv.awards.length != 0) {
+                if (settledAt == 0) revert SettlementTimeUnknown(taskId);
                 state.paid = true;
-                _payBounty(taskId, task.requester, bv.awards);
+                _payBounty(taskId, task.requester, bv.awards, settledAt);
                 return;
             }
         }
         bool stale = state.reserved && !state.paid && state.reservedTokenAmount > 0;
         if (!_releasePending(taskId) && !stale) revert NothingToRecover(taskId);
-        if (stale && status == ITMPCore.TaskStatus.Accepted && !_releasePending(taskId)) {
+        if (stale && settledAt != 0 && !_releasePending(taskId)) {
             // The task completed but no after-hook paid the reservation (an onComplete that
             // failed). Pay it as onComplete would have, from what the diamond recorded: the stored
             // verdict's award to the reserved worker (an evaluator verdict, or the awards a
@@ -653,10 +662,29 @@ contract TaskTokenRewardHookV2 is ITMPHookV2, Ownable2StepUpgradeable, UUPSUpgra
             ITMPCore.Verdict memory v = ITMPDiamond(_s().diamond).getTaskVerdict(taskId);
             uint256 award = v.issued ? _awardTo(v.awards, state.worker) : awardable;
             state.paid = true;
-            _payReservedAward(taskId, awardable, award);
+            _payReservedAward(taskId, awardable, award, settledAt);
             return;
         }
         _releaseReserve(taskId);
+    }
+
+    /// @dev When the diamond last wrote the task's settlement record (`getTaskSettlement`), which for
+    ///      a task now Accepted (terminal) is its acceptance; zero when the record cannot be read or is
+    ///      not written. Read by word (settledAt and recorded are words 8 and 9 of the static struct)
+    ///      to keep the hook under the code size limit.
+    function _settledAt(bytes32 taskId) private view returns (uint256 at) {
+        address d = _s().diamond;
+        bytes4 sel = ITMPHooksV2.getTaskSettlement.selector;
+        assembly ("memory-safe") {
+            let p := mload(0x40)
+            mstore(p, sel)
+            mstore(add(p, 4), taskId)
+            let ok := staticcall(gas(), d, p, 36, 0, 0)
+            if and(ok, gt(returndatasize(), 319)) {
+                returndatacopy(p, 256, 64)
+                if eq(mload(add(p, 32)), 1) { at := mload(p) }
+            }
+        }
     }
 
     /// @dev A diamond without isSettling (before rev025) reads as not settling.
@@ -927,11 +955,16 @@ contract TaskTokenRewardHookV2 is ITMPHookV2, Ownable2StepUpgradeable, UUPSUpgra
         _s().vault = IRewardVault(_vault);
     }
 
+    /// @notice Points the hook at a new epoch budget, which must already name this hook as its own.
     function setEpochBudget(address _epochBudget) external onlyOwner {
+        if (_epochBudget.code.length == 0) revert NotAContract(_epochBudget);
+        address budgetHook = EpochBudget(_epochBudget).hook();
+        if (budgetHook != address(this)) revert EpochBudgetHookMismatch(budgetHook);
         _s().epochBudget = EpochBudget(_epochBudget);
     }
 
     function setDiamond(address _diamond) external onlyOwner {
+        if (_diamond.code.length == 0) revert NotAContract(_diamond);
         _s().diamond = _diamond;
     }
 
@@ -945,34 +978,35 @@ contract TaskTokenRewardHookV2 is ITMPHookV2, Ownable2StepUpgradeable, UUPSUpgra
         if (_s().firstSeen[wallet] == 0) _s().firstSeen[wallet] = uint40(block.timestamp);
     }
 
-    function _ageMultiplierBps(address wallet) internal view returns (uint256) {
+    /// @dev The wallet's ramp multiplier at time `asOf`.
+    function _ageMultiplierBps(address wallet, uint256 asOf) internal view returns (uint256) {
         uint40 seen = _s().firstSeen[wallet];
         // uint40 sentinel: 0 means "never seen"; equality is the only correct check
         // slither-disable-next-line incorrect-equality
         if (seen == 0) return 0;
         // Rev030: a first-seen time in the future counts as age zero.
-        uint256 age = block.timestamp > seen ? block.timestamp - uint256(seen) : 0;
+        uint256 age = asOf > seen ? asOf - uint256(seen) : 0;
         if (age < _s().rampThresholds[0]) return _s().rampMultipliers[0];
         if (age < _s().rampThresholds[1]) return _s().rampMultipliers[1];
         if (age < _s().rampThresholds[2]) return _s().rampMultipliers[2];
         return _s().rampMultipliers[3];
     }
 
-    function _creditWithSplit(address requester, address worker, uint256 total) internal {
+    function _creditWithSplit(address requester, address worker, uint256 total, uint256 asOf) internal {
         uint256 workerAmt = total * _s().workerSplitBps / 10000;
         uint256 requesterAmt = total - workerAmt;
         uint256 credited = 0;
         if (!_s().banned[worker]) {
             // intentional two-step bps scaling: split first, then apply age multiplier
             // slither-disable-next-line divide-before-multiply
-            uint256 w = workerAmt * _ageMultiplierBps(worker) / 10000;
+            uint256 w = workerAmt * _ageMultiplierBps(worker, asOf) / 10000;
             _s().claimable[worker] += w;
             credited += w;
         }
         if (!_s().banned[requester]) {
             // intentional two-step bps scaling: split first, then apply age multiplier
             // slither-disable-next-line divide-before-multiply
-            uint256 r = requesterAmt * _ageMultiplierBps(requester) / 10000;
+            uint256 r = requesterAmt * _ageMultiplierBps(requester, asOf) / 10000;
             _s().claimable[requester] += r;
             credited += r;
         }
@@ -1055,19 +1089,26 @@ contract TaskTokenRewardHookV2 is ITMPHookV2, Ownable2StepUpgradeable, UUPSUpgra
         return true;
     }
 
-    /// @dev Rev031: true when neither wallet would be credited now (both age multipliers zero) and
+    /// @dev Rev031: true when neither wallet would be credited now (see `_bothZeroAge`) and
     ///      the reservation would take the epoch's global usage past the zero-age share. Such a
     ///      reservation reserves nothing, as for an exhausted budget. Crediting still follows the
     ///      wallets' age at payout.
     function _zeroAgeOverShare(address requester, address worker, uint256 usd) private view returns (bool) {
-        if (!_bothZeroAge(requester, worker)) return false;
+        if (!_bothZeroAge(requester, worker, block.timestamp)) return false;
         EpochBudget budget = _s().epochBudget;
         return budget.globalUsed() + usd > budget.globalCapUsd() * zeroAgeReserveShareBps() / 10000;
     }
 
-    /// @dev Rev031: neither wallet would be credited anything now (both age multipliers zero).
-    function _bothZeroAge(address requester, address worker) private view returns (bool) {
-        return _ageMultiplierBps(requester) == 0 && _ageMultiplierBps(worker) == 0;
+    /// @dev Rev031: neither wallet would be credited anything at `asOf`. A banned wallet, or a side
+    ///      whose split share is zero, counts as a zero multiplier, as `_creditWithSplit` credits it.
+    function _bothZeroAge(address requester, address worker, uint256 asOf) private view returns (bool) {
+        uint16 split = _s().workerSplitBps;
+        return _creditedBps(requester, 10000 - split, asOf) == 0 && _creditedBps(worker, split, asOf) == 0;
+    }
+
+    function _creditedBps(address wallet, uint256 shareBps, uint256 asOf) private view returns (uint256) {
+        if (shareBps == 0 || _s().banned[wallet]) return 0;
+        return _ageMultiplierBps(wallet, asOf);
     }
 
     /// @dev Hands back budget consumed for a bonus that was not reserved or paid; never reverts.
@@ -1159,11 +1200,11 @@ contract TaskTokenRewardHookV2 is ITMPHookV2, Ownable2StepUpgradeable, UUPSUpgra
     function _payReserved(bytes32 taskId, ITMPCore.TaskContext memory ctx, uint256 award) internal {
         uint256 awardable = _s().rewardStates[taskId].rewardUsd;
         if (ctx.evaluator != address(0)) awardable -= awardable * ctx.evaluatorFeeBps / 10000;
-        _payReservedAward(taskId, awardable, award);
+        _payReservedAward(taskId, awardable, award, block.timestamp);
     }
 
     /// @dev The payout half of `_payReserved`, shared with `recoverReserve`.
-    function _payReservedAward(bytes32 taskId, uint256 awardable, uint256 award) internal {
+    function _payReservedAward(bytes32 taskId, uint256 awardable, uint256 award, uint256 asOf) internal {
         RewardState storage state = _s().rewardStates[taskId];
         uint256 reserved = state.reservedTokenAmount;
         if (reserved == 0) return; // no rate at reserve time or reservation failed
@@ -1206,14 +1247,14 @@ contract TaskTokenRewardHookV2 is ITMPHookV2, Ownable2StepUpgradeable, UUPSUpgra
             state.usdBonusValue = usdPaid;
         }
 
-        _creditWithSplit(state.requester, state.worker, tokenReward);
+        _creditWithSplit(state.requester, state.worker, tokenReward, asOf);
         emit RewardPaid(taskId, state.worker, state.rewardUsd, usdPaid, state.startPrice, tokenReward);
     }
 
     /// @dev Path B payout (Bounty and Benchmark, no reservation): pays each nonzero award its
     ///      bonus at the current rate and bonus %, capped by the epoch budget, the per-task cap
     ///      and the vault. Never reverts. Expects `state.paid` to be set already.
-    function _payBounty(bytes32 taskId, address requester, ITMPCore.Award[] memory awards) internal {
+    function _payBounty(bytes32 taskId, address requester, ITMPCore.Award[] memory awards, uint256 asOf) internal {
         // If no rate or bonus is configured, skip the token bonus; USDC payout is not blocked.
         uint256 rate = _s().dreamsPerUsdc;
         uint256 bonus = _s().bonusBps;
@@ -1237,7 +1278,7 @@ contract TaskTokenRewardHookV2 is ITMPHookV2, Ownable2StepUpgradeable, UUPSUpgra
             _touchFirstSeen(worker);
             // Rev031: a winner and requester that would both be credited nothing are paid nothing,
             // so the payout spends no epoch budget and moves no vault tokens it cannot credit.
-            if (_bothZeroAge(requester, worker)) continue;
+            if (_bothZeroAge(requester, worker, asOf)) continue;
             uint256 workerBonusUsd = workerUsd * bonus / 10000;
             // Includes what the task's other winners have already consumed of its per-task cap.
             uint256 budgetRemaining = _s().epochBudget.remaining(taskId, requester, worker);
@@ -1294,7 +1335,7 @@ contract TaskTokenRewardHookV2 is ITMPHookV2, Ownable2StepUpgradeable, UUPSUpgra
                 tokenPaid = true;
             } catch { }
             if (tokenPaid) {
-                _creditWithSplit(requester, worker, tokenReward);
+                _creditWithSplit(requester, worker, tokenReward, asOf);
                 emit RewardPaid(taskId, worker, workerUsd, cappedUsd, rate, tokenReward);
             } else {
                 _tryBudgetRelease(taskId, requester, worker, cappedUsd, consumeEpoch);

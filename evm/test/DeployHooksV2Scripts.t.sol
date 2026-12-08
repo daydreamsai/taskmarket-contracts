@@ -536,4 +536,61 @@ contract DeployHooksV2ScriptsTest is DiamondTestHelper {
         vm.expectRevert("Epoch budget: the hook uses neither FORGE_EPOCH_BUDGET_V2_OLD nor FORGE_EPOCH_BUDGET_V2_NEW");
         redeploy.redeploy(hook, wrong, previous, false);
     }
+
+    /// @dev After rev032: usage the old budget took after the pre-broadcast check (a claim mined
+    ///      before the switch) fails the verify run on this key's path until the new budget's global
+    ///      cap is lowered by it.
+    function test_RedeployEpochBudgetVerifyFailsOnCarriedUsageOwnKey() public {
+        TaskTokenRewardHookV2 hook = _deployRewardHook();
+        _giveHookToDeployer(hook);
+        EpochBudget previous = hook.epochBudget();
+        _markAsOlderBuild(previous);
+        RedeployEpochBudget redeploy = new RedeployEpochBudget();
+        EpochBudget none = EpochBudget(address(0));
+        EpochBudget budget = redeploy.redeploy(hook, none, previous, false);
+        vm.prank(address(hook));
+        previous.checkAndConsume(keccak256("task"), address(0xA), address(0xB), 5e6);
+        _requireCarriedUsageHandled(redeploy, hook, budget, previous);
+    }
+
+    /// @dev The same on the Safe path, after the owner executes the switch.
+    function test_RedeployEpochBudgetVerifyFailsOnCarriedUsageSafe() public {
+        TaskTokenRewardHookV2 hook = _deployRewardHook();
+        EpochBudget previous = hook.epochBudget();
+        _markAsOlderBuild(previous);
+        RedeployEpochBudget redeploy = new RedeployEpochBudget();
+        EpochBudget budget = redeploy.redeploy(hook, EpochBudget(address(0)), previous, false);
+        vm.prank(address(hook));
+        previous.checkAndConsume(keccak256("task"), address(0xA), address(0xB), 5e6);
+        vm.prank(address(admin));
+        hook.setEpochBudget(address(budget));
+        _requireCarriedUsageHandled(redeploy, hook, budget, previous);
+    }
+
+    function _requireCarriedUsageHandled(
+        RedeployEpochBudget redeploy,
+        TaskTokenRewardHookV2 hook,
+        EpochBudget budget,
+        EpochBudget previous
+    ) private {
+        vm.expectRevert("Epoch budget: usage carried across the switch; lower the new global cap by it");
+        redeploy.redeploy(hook, budget, previous, false);
+        uint256 cap = previous.globalCapUsd();
+        vm.prank(address(admin));
+        budget.setGlobalCapUsd(cap - 5e6 + 1);
+        vm.expectRevert("Epoch budget: usage carried across the switch; lower the new global cap by it");
+        redeploy.redeploy(hook, budget, previous, false);
+        vm.prank(address(admin));
+        budget.setGlobalCapUsd(cap - 5e6);
+        assertEq(address(redeploy.redeploy(hook, budget, previous, false)), address(budget), "verified once lowered");
+        vm.warp(previous.epochStart() + previous.epochDuration());
+        assertEq(previous.globalUsed(), 0, "the old epoch ended");
+        vm.prank(address(admin));
+        budget.setGlobalCapUsd(cap);
+        assertEq(address(redeploy.redeploy(hook, budget, previous, false)), address(budget), "cap restored");
+        vm.prank(address(admin));
+        budget.setGlobalCapUsd(cap + 1);
+        vm.expectRevert("Epoch budget: global cap above the previous budget's");
+        redeploy.redeploy(hook, budget, previous, false);
+    }
 }

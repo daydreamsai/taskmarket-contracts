@@ -365,6 +365,16 @@ contract UpgradeRewardHookV2 is Script {
 ///      boundary, unless FORGE_EPOCH_BUDGET_ALLOW_CARRYOVER is true. The per-task totals stay on the
 ///      old budget either way.
 ///
+///      That refusal reads simulated state before the broadcast, and a claim mined before the
+///      switch still consumes the old budget, so the switch is verified only by a separate run
+///      against the chain once it is mined, on both ownership paths (this key or a Safe). The
+///      verify run reads the old budget's globalUsed(), which is exact once the hook has switched,
+///      and fails while it is above zero and the new budget's global cap has not been lowered by
+///      that amount; it prints the amount and the cap to set. The two budgets' epochs do not align
+///      (each starts at its own deployment), so the lowered cap stays until the new budget's epoch
+///      containing the old epoch's end has rolled over. Per-worker and per-requester usage also
+///      carries across the switch.
+///
 ///      Safe to rerun from the same commit and build. The switch counts as made when the hook uses
 ///      FORGE_EPOCH_BUDGET_V2_NEW, a budget other than FORGE_EPOCH_BUDGET_V2_OLD, or a budget whose
 ///      code, metadata stripped, is this build's. Then the script only verifies: it needs
@@ -403,7 +413,7 @@ contract RedeployEpochBudget is Script {
             );
             require(address(old) != address(0), "Epoch budget: set FORGE_EPOCH_BUDGET_V2_OLD to verify the switch");
             require(address(old) != address(previous), "Epoch budget: FORGE_EPOCH_BUDGET_V2_OLD is the live budget");
-            requireCopies(previous, old, address(hook));
+            requireSwitched(previous, old, address(hook));
             console.log("=== The hook already uses the new EpochBudget; verified, nothing to do ===");
             console.log("EpochBudget:", address(previous));
             return previous;
@@ -445,13 +455,13 @@ contract RedeployEpochBudget is Script {
         console.log("EpochBudget:         ", address(budget));
         console.log("Owner:               ", owner);
         console.log("Current epoch usage left behind on the previous budget:", carried);
+        console.log("The switch is NOT verified until a rerun against the chain passes, once it is mined:");
+        console.log("  FORGE_EPOCH_BUDGET_V2_OLD:", address(previous));
+        console.log("  FORGE_EPOCH_BUDGET_V2_NEW:", address(budget));
         if (senderOwnsHook) {
             require(address(hook.epochBudget()) == address(budget), "Epoch budget: the hook was not switched");
-            console.log("The hook now uses the new budget.");
             return budget;
         }
-        console.log("Rerun with FORGE_EPOCH_BUDGET_V2_NEW and FORGE_EPOCH_BUDGET_V2_OLD set to verify once the");
-        console.log("owner executes it.");
         console.log("Execute just after an epoch boundary, when the previous budget's globalUsed() reads 0.");
         console.log("The hook is owned by", hook.owner(), "(not this key). Propose from that owner:");
         console.log("  to:   ", address(hook));
@@ -475,6 +485,42 @@ contract RedeployEpochBudget is Script {
         }
         assembly {
             hash := keccak256(add(code, 32), n)
+        }
+    }
+
+    /// @dev The verify run: `live` copies `old` except that its global cap may be lower, and must be
+    ///      lower by what the old budget's current epoch used, since that usage is not counted on the
+    ///      new budget. Read after the switch, the old budget's usage is final for its epoch.
+    function requireSwitched(EpochBudget live, EpochBudget old, address hook) public view {
+        require(live.hook() == hook, "Epoch budget: hook mismatch");
+        require(old.hook() == hook, "Epoch budget: the previous budget no longer serves the hook");
+        require(live.owner() == old.owner(), "Epoch budget: owner is not the live budget's owner");
+        require(live.epochDuration() == old.epochDuration(), "Epoch budget: duration mismatch");
+        require(live.workerCapUsd() == old.workerCapUsd(), "Epoch budget: worker cap mismatch");
+        require(live.requesterCapUsd() == old.requesterCapUsd(), "Epoch budget: requester cap mismatch");
+        require(live.maxUsdPerTask() == old.maxUsdPerTask(), "Epoch budget: per-task cap mismatch");
+        uint256 carried = old.globalUsed();
+        uint256 cap = old.globalCapUsd();
+        uint256 allowed = carried >= cap ? 0 : cap - carried;
+        require(live.globalCapUsd() <= cap, "Epoch budget: global cap above the previous budget's");
+        if (carried != 0) {
+            console.log("Usage carried across the switch (the previous budget's globalUsed()):", carried);
+            console.log(
+                "Until the previous budget's globalUsed() reads 0, the new budget's global cap must be at most:"
+            );
+            console.log(allowed);
+            console.log("The epochs do not align: keep that cap until the new budget's epoch containing the previous");
+            console.log(
+                "epoch's end has rolled over. Per-worker and per-requester usage also carries across the switch."
+            );
+        }
+        require(
+            live.globalCapUsd() <= allowed,
+            "Epoch budget: usage carried across the switch; lower the new global cap by it"
+        );
+        if (live.globalCapUsd() < cap && carried == 0) {
+            console.log("The previous budget's epoch has ended. Once the new budget's epoch containing its end has");
+            console.log("rolled over, the new budget's global cap can return to:", cap);
         }
     }
 
