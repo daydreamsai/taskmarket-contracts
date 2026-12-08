@@ -357,11 +357,57 @@ contract DeployHooksV2ScriptsTest is DiamondTestHelper {
         return bytes.concat(head, extra, tail);
     }
 
-    /// @dev Stands in for the live hook's older build, which has no zero-age share getter.
+    /// @dev Stands in for the live hook's older build: it still answers every getter, the zero-age
+    ///      share getter included, but its code ahead of the metadata differs from this build's.
     function _markHookAsOlderBuild(TaskTokenRewardHookV2 hook) private {
         bytes32 implSlot = bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1);
-        address implementation = address(uint160(uint256(vm.load(address(hook), implSlot))));
-        vm.mockCallRevert(implementation, abi.encodeWithSignature("DEFAULT_ZERO_AGE_RESERVE_SHARE_BPS()"), "");
+        _markImplementationAsOlderBuild(address(uint160(uint256(vm.load(address(hook), implSlot)))));
+    }
+
+    function _markImplementationAsOlderBuild(address implementation) private {
+        vm.etch(implementation, _withBeforeMetadata(implementation.code, hex"00"));
+    }
+
+    /// @dev The live proxy already runs an earlier build that has the zero-age share getter, so the
+    ///      getter alone cannot tell it from this build: the script still deploys and upgrades.
+    function test_UpgradeRewardHookV2UpgradesAnEarlierBuildWithTheZeroAgeGetter() public {
+        TaskTokenRewardHookV2 hook = _deployRewardHook();
+        _giveHookToDeployer(hook);
+        _markHookAsOlderBuild(hook);
+        UpgradeRewardHookV2 upgrade = new UpgradeRewardHookV2();
+        address before = upgrade.implementationOf(address(hook));
+        assertEq(
+            TaskTokenRewardHookV2(before).DEFAULT_ZERO_AGE_RESERVE_SHARE_BPS(),
+            hook.DEFAULT_ZERO_AGE_RESERVE_SHARE_BPS()
+        );
+        bytes32 wiring = upgrade.wiringHash(hook);
+
+        uint256 nonce = vm.getNonce(deployer);
+        address implementation = upgrade.upgrade(hook, address(0), wiring);
+        assertTrue(implementation != before, "a new implementation");
+        assertEq(upgrade.implementationOf(address(hook)), implementation, "applied");
+        assertEq(vm.getNonce(deployer), nonce + 2, "deployed and upgraded");
+        assertEq(upgrade.upgrade(hook, address(0), wiring), implementation, "then verifies");
+        assertEq(vm.getNonce(deployer), nonce + 2, "and sends nothing more");
+    }
+
+    /// @dev A proxy that already runs this build only verifies, though its implementation was deployed
+    ///      by another sender, and the build check needs the reference build's linked library.
+    function test_UpgradeRewardHookV2VerifiesAProxyRunningThisBuild() public {
+        TaskTokenRewardHookV2 hook = _deployRewardHook();
+        UpgradeRewardHookV2 upgrade = new UpgradeRewardHookV2();
+        address running = upgrade.implementationOf(address(hook));
+        bytes32 wiring = upgrade.wiringHash(hook);
+        uint256 nonce = vm.getNonce(deployer);
+        assertEq(upgrade.upgrade(hook, address(0), wiring), running, "the running one");
+        assertEq(upgrade.upgrade(hook, running, wiring), running, "named as the implementation");
+        assertEq(vm.getNonce(deployer), nonce, "nothing sent");
+
+        address model = address(new TaskTokenRewardHookV2());
+        assertTrue(upgrade.isThisBuild(running, model), "this build");
+        assertFalse(upgrade.isThisBuild(address(hook.epochBudget()), model), "another contract");
+        _markImplementationAsOlderBuild(running);
+        assertFalse(upgrade.isThisBuild(running, model), "an earlier build");
     }
 
     /// @dev Rev032: with the key owning the hook, the upgrade applies and reads back the slot and the
@@ -396,9 +442,44 @@ contract DeployHooksV2ScriptsTest is DiamondTestHelper {
         assertEq(vm.getNonce(deployer), nonce, "reruns send nothing");
     }
 
+    /// @dev An implementation an earlier run deployed links its library at another address: it is this
+    ///      build when that library's code is the model's library code, and not otherwise.
+    function test_UpgradeRewardHookV2BuildCheckFollowsTheLinkedLibrary() public {
+        UpgradeRewardHookV2 upgrade = new UpgradeRewardHookV2();
+        address model = address(new TaskTokenRewardHookV2());
+        address candidate = address(new TaskTokenRewardHookV2());
+        bytes memory code = candidate.code;
+        uint256 at = _linkedLibraryOffset(code, candidate);
+        address linked = address(uint160(bytes20(_slice(code, at))));
+        address relinked = address(0x11B);
+        vm.etch(relinked, linked.code);
+        bytes memory moved = code;
+        for (uint256 k; k < 20; ++k) {
+            moved[at + k] = bytes20(relinked)[k];
+        }
+        vm.etch(candidate, moved);
+        assertTrue(upgrade.isThisBuild(candidate, model), "same library code elsewhere");
+        vm.etch(relinked, _withBeforeMetadata(linked.code, hex"00"));
+        assertFalse(upgrade.isThisBuild(candidate, model), "other library code");
+    }
+
+    function _linkedLibraryOffset(bytes memory code, address self) private view returns (uint256) {
+        for (uint256 i = 1; i + 20 <= code.length; ++i) {
+            address word = address(uint160(bytes20(_slice(code, i))));
+            if (code[i - 1] == 0x73 && word != self && word.code.length != 0) return i;
+        }
+        revert("no linked library");
+    }
+
+    function _slice(bytes memory code, uint256 i) private pure returns (bytes32 word) {
+        assembly {
+            word := mload(add(add(code, 32), i))
+        }
+    }
+
     /// @dev Rev032: under a Safe, a rerun with the pending implementation deploys nothing until the
     ///      owner applies it, then verifies the wiring recorded before the upgrade; an address that is
-    ///      not a rev031 build is refused.
+    ///      not this build is refused, an earlier build with the zero-age share getter included.
     function test_UpgradeRewardHookV2ResumesASafeProposal() public {
         TaskTokenRewardHookV2 hook = _deployRewardHook();
         _markHookAsOlderBuild(hook);
@@ -426,12 +507,17 @@ contract DeployHooksV2ScriptsTest is DiamondTestHelper {
         upgrade.upgrade(hook, implementation, wiring);
 
         address budget = address(hook.epochBudget());
-        vm.expectRevert("Reward hook V2: implementation is not the rev031 build");
+        vm.expectRevert("Reward hook V2: implementation is not this build");
         upgrade.upgrade(hook, budget, wiring);
-        vm.expectRevert("Reward hook V2: implementation is not the rev031 build");
+        vm.expectRevert("Reward hook V2: implementation is not this build");
         upgrade.upgrade(hook, before, wiring);
         vm.expectRevert("Reward hook V2: implementation has no code");
         upgrade.upgrade(hook, address(0xDEAD), wiring);
+
+        address older = address(new TaskTokenRewardHookV2());
+        _markImplementationAsOlderBuild(older);
+        vm.expectRevert("Reward hook V2: implementation is not this build");
+        upgrade.upgrade(hook, older, wiring);
     }
 
     /// @dev Rev032: with the key owning the hook, the switch waits for an epoch boundary, then points

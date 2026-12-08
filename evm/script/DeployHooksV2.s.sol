@@ -223,6 +223,82 @@ contract DeployRewardHookV2 is Script {
     }
 }
 
+/// @notice Tells whether a deployed contract runs the code of a model deployed from this build.
+/// @dev Two deployments of one build differ only where the code embeds an address: an immutable set to
+///      `address(this)` (UUPS `__self`) and each linked library. Every other byte must be equal, the
+///      trailing CBOR metadata aside (it hashes the sources, so a rebuild of the same code from
+///      another commit still matches). Where the model holds its own address, the candidate must
+///      hold its own. Where the model's PUSH20 operand is another address with code (a linked
+///      library), the candidate's operand there must be one fixed address per model library whose
+///      code matches that library by the same rule. So the candidate runs exactly the model's code
+///      and its libraries' code, whichever compiler built it and wherever its libraries were deployed.
+library LinkedBuild {
+    uint256 private constant MAX_LINKS = 8;
+
+    function matches(address candidate, address model) internal view returns (bool) {
+        return matchesAt(candidate, model, 1);
+    }
+
+    function matchesAt(address candidate, address model, uint256 depth) private view returns (bool) {
+        bytes memory want = model.code;
+        bytes memory got = candidate.code;
+        uint256 n = bodyLength(want);
+        if (n == 0 || bodyLength(got) != n) return false;
+        address[] memory modelLinks = new address[](MAX_LINKS);
+        address[] memory candidateLinks = new address[](MAX_LINKS);
+        uint256 links;
+        for (uint256 i; i + 20 <= n; ++i) {
+            address word = wordAt(want, i);
+            if (word == model) {
+                if (wordAt(got, i) != candidate) return false;
+            } else if (i != 0 && want[i - 1] == 0x73 && word.code.length != 0) {
+                address linked = wordAt(got, i);
+                uint256 k;
+                while (k < links && modelLinks[k] != word) ++k;
+                if (k == links) {
+                    if (depth == 0 || links == MAX_LINKS || !matchesAt(linked, word, depth - 1)) return false;
+                    modelLinks[k] = word;
+                    candidateLinks[k] = linked;
+                    ++links;
+                } else if (candidateLinks[k] != linked) {
+                    return false;
+                }
+            } else {
+                continue;
+            }
+            putAt(got, i, word);
+            i += 19;
+        }
+        return hashPrefix(got, n) == hashPrefix(want, n);
+    }
+
+    function bodyLength(bytes memory code) internal pure returns (uint256 n) {
+        n = code.length;
+        if (n >= 2) {
+            uint256 metadata = (uint256(uint8(code[n - 2])) << 8) | uint8(code[n - 1]);
+            if (metadata + 2 <= n) n -= metadata + 2;
+        }
+    }
+
+    function wordAt(bytes memory code, uint256 i) private pure returns (address a) {
+        assembly {
+            a := shr(96, mload(add(add(code, 32), i)))
+        }
+    }
+
+    function putAt(bytes memory code, uint256 i, address a) private pure {
+        for (uint256 k; k < 20; ++k) {
+            code[i + k] = bytes1(uint8(uint160(a) >> (8 * (19 - k))));
+        }
+    }
+
+    function hashPrefix(bytes memory code, uint256 n) private pure returns (bytes32 hash) {
+        assembly {
+            hash := keccak256(add(code, 32), n)
+        }
+    }
+}
+
 /// @notice Deploys a new TaskTokenRewardHookV2 implementation and upgrades the existing proxy in place
 ///         via UUPS. The proxy address, its vault and budget wiring, its attachment on every task
 ///         (the proxy's codehash does not change) and every in-flight RewardState stay as they are.
@@ -235,8 +311,9 @@ contract DeployRewardHookV2 is Script {
 ///      Rev032: before it deploys, it prints the wiring hash: the hash of the hook's owner, vault,
 ///      budget, diamond, token, relayer, rate, bonus and split. FORGE_REWARD_HOOK_V2_WIRING passes it
 ///      back on a rerun; when set, the live wiring must match it. When the proxy already runs this
-///      build (the implementation has the rev031 zero-age share getter), the script deploys nothing
-///      and only verifies, and then the variable is required. Optional
+///      build (see LinkedBuild: the implementation's code is the code this script compiles), the
+///      script deploys nothing and only verifies, and then the variable is required. A running
+///      implementation of any other build is upgraded, an earlier rev031 build included. Optional
 ///      FORGE_REWARD_HOOK_V2_IMPLEMENTATION reuses an implementation an earlier run deployed, so a
 ///      rerun while the owner's call is pending deploys nothing. After an upgrade it applies, it reads
 ///      back the implementation slot and the wiring. The implementation links
@@ -278,12 +355,13 @@ contract UpgradeRewardHookV2 is Script {
         bool senderOwnsHook = hook.owner() == vm.addr(ownerKey);
         bytes32 wiring = wiringHash(hook);
         address running = implementationOf(address(hook));
+        address model = address(new TaskTokenRewardHookV2());
 
         if (pending != address(0)) {
             require(pending.code.length != 0, "Reward hook V2: implementation has no code");
-            require(isThisBuild(pending), "Reward hook V2: implementation is not the rev031 build");
+            require(isThisBuild(pending, model), "Reward hook V2: implementation is not this build");
         }
-        if (running == pending || (pending == address(0) && isThisBuild(running))) {
+        if (running == pending || (pending == address(0) && isThisBuild(running, model))) {
             require(expectedWiring != bytes32(0), "Reward hook V2: set FORGE_REWARD_HOOK_V2_WIRING to verify");
             _requireUpgraded(hook, running, expectedWiring);
             console.log("=== TaskTokenRewardHookV2 already runs", running, "; verified, nothing to do ===");
@@ -323,12 +401,9 @@ contract UpgradeRewardHookV2 is Script {
         return address(uint160(uint256(vm.load(proxy, IMPLEMENTATION_SLOT))));
     }
 
-    /// @dev The implementation has immutables (UUPS `__self`), so its code cannot be compared with this
-    ///      build's; the rev031 zero-age share getter, absent from every earlier build, identifies it.
-    function isThisBuild(address implementation) public view returns (bool) {
-        (bool ok, bytes memory ret) =
-            implementation.staticcall(abi.encodeWithSignature("DEFAULT_ZERO_AGE_RESERVE_SHARE_BPS()"));
-        return ok && ret.length == 32;
+    /// @param model An implementation this script deployed in its simulation, never broadcast.
+    function isThisBuild(address implementation, address model) public view returns (bool) {
+        return LinkedBuild.matches(implementation, model);
     }
 
     function wiringHash(TaskTokenRewardHookV2 hook) public view returns (bytes32) {
