@@ -44,13 +44,18 @@ contract Rev032Upgrade is Script {
             "Rev032Upgrade: diamond is not at rev031"
         );
         bool landed = cutLanded(diamond);
+        require(
+            currentVersion != EXPECTED_PRE_VERSION || landed || !AdminFacet(diamond).paused(),
+            "Rev032Upgrade: diamond is paused at rev031, find out why before cutting"
+        );
         bool keepPaused = vm.envOr("FORGE_KEEP_PAUSED", false);
         uint16 batchCap = CampaignBatchCap.forChain(block.chainid);
 
         vm.startBroadcast(ownerKey);
         // Resumable: after a failure part way a rerun only sends what is missing. Paused across the
-        // cut and unpaused after the bump, also on a rerun that finds the diamond paused by the
-        // failed run.
+        // cut and unpaused after the bump. A diamond paused at rev031 with no campaign route was paused
+        // by someone else and is refused; one that already routes the campaign Add is this step's own
+        // partial run and resumes paused.
         if (!AdminFacet(diamond).paused()) AdminFacet(diamond).pause();
         if (splitCut(block.chainid)) {
             if (currentVersion != TARGET_VERSION) sendSplitCut(diamond);

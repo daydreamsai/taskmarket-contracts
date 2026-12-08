@@ -7,6 +7,7 @@ import { IDiamondLoupe } from "../src/interfaces/IDiamondLoupe.sol";
 import { ITMPDiamond } from "../src/interfaces/ITMPDiamond.sol";
 import { ITMPCampaign } from "../src/interfaces/ITMPCampaign.sol";
 import { AdminFacet } from "../src/facets/AdminFacet.sol";
+import { CampaignFacet } from "../src/facets/CampaignFacet.sol";
 import { LibCampaign } from "../src/libraries/LibCampaign.sol";
 import { MockUSDC } from "../src/mocks/MockUSDC.sol";
 import { FacetSelectors } from "../script/lib/FacetSelectors.sol";
@@ -80,7 +81,13 @@ contract Rev032UpgradeTest is Test, DiamondTestHelper {
     {
         IDiamondLoupe loupe = IDiamondLoupe(address(market));
         bytes4[][] memory sets = _replaced();
+        assertEq(sets[0].length, 14, "core selectors");
+        assertEq(sets[1].length, 6, "evaluator selectors");
+        assertEq(sets[2].length, 9, "settlement selectors");
+        assertEq(sets[3].length, 6, "worker selectors");
+        assertEq(FacetSelectors.selectorsAddedRev032().length, 15, "campaign selectors");
         for (uint256 i; i < sets.length; ++i) {
+            assertEq(loupe.facetFunctionSelectors(replacedBefore[i]).length, 0, "old facet routes nothing");
             address after_ = loupe.facetAddress(sets[i][0]);
             assertNotEq(after_, replacedBefore[i], "facet replaced");
             for (uint256 j; j < sets[i].length; ++j) {
@@ -163,5 +170,34 @@ contract Rev032UpgradeTest is Test, DiamondTestHelper {
         Rev032Upgrade up = new Rev032Upgrade();
         vm.expectRevert("Rev032Upgrade: diamond is not at rev031");
         up.run();
+    }
+
+    function test_RefusesADiamondPausedAtRev031() public {
+        vm.prank(owner);
+        AdminFacet(address(market)).pause();
+        Rev032Upgrade up = new Rev032Upgrade();
+        vm.expectRevert("Rev032Upgrade: diamond is paused at rev031, find out why before cutting");
+        up.run();
+        assertTrue(AdminFacet(address(market)).paused(), "still paused");
+        assertEq(AdminFacet(address(market)).diamondVersion(), 31, "no cut sent");
+    }
+
+    function test_ResumesAPausedPartialRunOnTempo() public {
+        vm.chainId(42431);
+        vm.setEnv("FORGE_DIAMOND_ADDRESS_42431", vm.toString(address(market)));
+        address[] memory replaced = _routes(_replaced());
+        address[] memory unchanged = _routes(_unchanged());
+        IDiamondCut.FacetCut[] memory add = new IDiamondCut.FacetCut[](1);
+        add[0] = IDiamondCut.FacetCut(
+            address(new CampaignFacet()), IDiamondCut.FacetCutAction.Add, FacetSelectors.selectorsAddedRev032()
+        );
+        vm.startPrank(owner);
+        AdminFacet(address(market)).pause();
+        IDiamondCut(address(market)).diamondCut(add, address(0), "");
+        vm.stopPrank();
+        assertEq(AdminFacet(address(market)).diamondVersion(), 31, "still rev031");
+
+        new Rev032Upgrade().run();
+        _assertRev032(replaced, unchanged, CampaignBatchCap.TEMPO_MAX_CAMPAIGN_BATCH);
     }
 }
