@@ -8,6 +8,7 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
+dreams_burn = "DREAMSburn1111111111111111111111111111111111"
 sponsored_tasks = "STvau1t111111111111111111111111111111111111"
 
 [provider]
@@ -15,4 +16,4 @@ cluster = "localnet"
 wallet = "~/.config/solana/id.json"
 
 [scripts]
-test = "cargo test --manifest-path programs/sponsored-tasks/Cargo.toml"
+test = "cargo test --workspace"

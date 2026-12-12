@@ -69,6 +69,31 @@ emits an event through `emit_cpi!`. Settlement, claims and the award leaf format
 The payout binding's EIP-712 typed data is in
 `../docs/specs/sponsored-tasks/payout-binding.md`.
 
+## DREAMS burn program
+
+`programs/dreams-burn` is a burn-only sink for DREAMS. The Base `DreamsBurnForwarder`
+(`../evm/src/dreams-burn/`) takes DREAMS deposits against burn intents and, at most once a week,
+lets anyone bridge its whole balance over the DREAMS Hyperlane warp route to the burn authority
+below. The route releases it to that authority's associated token account, and anyone can then
+burn it.
+
+| Account          | Seeds                                        | Holds                                               |
+| ---------------- | -------------------------------------------- | --------------------------------------------------- |
+| `burn_authority` | `"burn", mint`                               | nothing; a PDA that only signs burns                |
+| vault            | associated token account of `burn_authority` | the bridged DREAMS, burned whole by the next `burn` |
+
+| Instruction | Signer | Notes                                                                                                                                                                      |
+| ----------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `burn`      | none   | `BurnChecked` of the vault's whole balance on the canonical DREAMS mint (`GMzuntWYJLpNuCizrSR7ZXggiMdDzTNiEmSNHHunpump`); `NothingToBurn` when empty; emits `DreamsBurned` |
+
+The program has no state, no admin, no pause and no transfer or close path, and signs for the
+burn authority only to burn. The `any-mint` feature lifts the mint pin for localnet and devnet
+builds only. Its upgrade authority is removed after deployment, so nothing can add another path.
+`scripts/deploy.sh` deploys only `sponsored_tasks` today. For testnet simulation,
+`scripts/deploy-dreams-burn-devnet.sh <devnet|localnet>` builds an `any-mint` copy with the
+devnet program id in a scratch directory and deploys it; it refuses `mainnet-beta` and any RPC
+whose genesis hash is mainnet's.
+
 ## Commands
 
 ```sh

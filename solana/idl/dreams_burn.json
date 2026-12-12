@@ -1,0 +1,122 @@
+{
+  "address": "DREAMSburn1111111111111111111111111111111111",
+  "metadata": {
+    "name": "dreams_burn",
+    "version": "0.1.0",
+    "spec": "0.1.0",
+    "description": "Burn-only sink for DREAMS bridged from the Base burn forwarder"
+  },
+  "instructions": [
+    {
+      "name": "burn",
+      "docs": [
+        "Burns the whole balance of a token account the burn authority owns. Permissionless: the",
+        "caller only pays the transaction fee."
+      ],
+      "discriminator": [
+        116,
+        110,
+        29,
+        56,
+        107,
+        219,
+        42,
+        93
+      ],
+      "accounts": [
+        {
+          "name": "mint",
+          "writable": true,
+          "address": "GMzuntWYJLpNuCizrSR7ZXggiMdDzTNiEmSNHHunpump"
+        },
+        {
+          "name": "burn_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  117,
+                  114,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "mint"
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "event_authority"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    }
+  ],
+  "events": [
+    {
+      "name": "DreamsBurned",
+      "discriminator": [
+        222,
+        165,
+        223,
+        225,
+        22,
+        19,
+        210,
+        116
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "NothingToBurn",
+      "msg": "The vault holds nothing to burn"
+    },
+    {
+      "code": 6001,
+      "name": "WrongMint",
+      "msg": "Only the canonical DREAMS mint is burned"
+    }
+  ],
+  "types": [
+    {
+      "name": "DreamsBurned",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "vault",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "supply_after",
+            "type": "u64"
+          }
+        ]
+      }
+    }
+  ]
+}

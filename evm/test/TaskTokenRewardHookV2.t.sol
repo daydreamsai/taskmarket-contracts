@@ -573,6 +573,39 @@ contract TaskTokenRewardHookV2Test is DiamondTestHelper {
         assertEq(hook2.claimable(w), 0, "a fresh worker is credited nothing");
     }
 
+    /// @dev The retired DREAMS bonus: the owner sets `bonusBps` and the epoch budget's global cap to
+    ///      0. A worker reserved before that is still paid the bonus it locked in, while a claim or
+    ///      bounty run afterwards accrues nothing and spends no budget.
+    function test_RetiredBonusSettlesEarnedButAccruesNothingNew() public {
+        bytes32 earned = _create(TMP_CLAIM, _one(address(hook2)), "");
+        _relay(worker, 0, abi.encodeCall(market.claimTask, (earned, 0)));
+        EpochBudget budget = hook2.epochBudget();
+        uint256 usedAtReserve = budget.globalUsed();
+        assertGt(usedAtReserve, 0, "the claim reserved a bonus");
+
+        vm.startPrank(owner);
+        hook2.setBonusBps(0);
+        budget.setGlobalCapUsd(0);
+        vm.stopPrank();
+
+        _relay(worker, 0, abi.encodeCall(market.submitWork, (earned, WORK)));
+        _relay(requester, 0, abi.encodeCall(market.acceptSubmission, (earned, worker, WORK, 0)));
+        uint256 workerEarned = hook2.claimable(worker);
+        uint256 requesterEarned = hook2.claimable(requester);
+        assertGt(workerEarned, 0, "the reserved worker bonus still settles");
+        assertGt(requesterEarned, 0, "the reserved requester bonus still settles");
+
+        _runClaim(address(hook2));
+        bytes32 bounty = _create(TMP_BOUNTY, _one(address(hook2)), "");
+        _relay(worker, 0, abi.encodeCall(market.submitWork, (bounty, WORK)));
+        _relay(requester, 0, abi.encodeCall(market.acceptSubmission, (bounty, worker, WORK, 0)));
+
+        assertEq(hook2.claimable(worker), workerEarned, "no new worker bonus");
+        assertEq(hook2.claimable(requester), requesterEarned, "no new requester bonus");
+        assertEq(hook2.totalClaimable(), workerEarned + requesterEarned, "nothing else owed");
+        assertEq(budget.globalUsed(), usedAtReserve, "no new budget spent");
+    }
+
     function test_SetEpochBudgetRefusesANonContract() public {
         vm.prank(owner);
         vm.expectRevert(abi.encodeWithSelector(TaskTokenRewardHookV2.NotAContract.selector, address(0x1234)));
