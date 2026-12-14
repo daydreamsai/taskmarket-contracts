@@ -2,12 +2,20 @@
 
 ## Status
 
-Implemented; not deployed on any chain. It follows rev032, which is live on Base (8453), Tempo
-(4217), Base Sepolia (84532) and Tempo Moderato (42431) with campaign mode on. Rev033 is one facet
-cut (`Rev033Upgrade`) on every chain: it replaces `CampaignFacet` and `SettlementFacet`, adds six
-`CampaignFacet` selectors and appends four fields to `AppStorage`. It also makes the minimum unit
-price an owner-set parameter, 0.10 USDC until the owner sets it, which the owner lowers to 0.001
-after the cut (change 6).
+Implemented and deployed on 2026-12-14 on Base Sepolia (84532), Tempo Moderato (42431), Base (8453)
+and Tempo (4217), in that order, from one commit with a solc build; each diamond reads
+`diamondVersion()` 33. Rev033 is one facet cut (`Rev033Upgrade`) on every chain: it replaces
+`CampaignFacet` and `SettlementFacet`, adds six `CampaignFacet` selectors (21 in all; the
+`SettlementFacet` serves 9) and appends four fields to `AppStorage`. The old facets route nothing.
+After each cut the owner lowered the minimum unit price from the 0.10 USDC default to 0.001
+(`setCampaignMinUnitPrice(1000)`, change 6).
+
+| Chain                | Diamond                                      | CampaignFacet                                | SettlementFacet                              |
+| -------------------- | -------------------------------------------- | -------------------------------------------- | -------------------------------------------- |
+| Base 8453            | `0xDDc6cC3e4D11c1f3527B867C7DAD4ED9869C33f7` | `0xabe49Ea052C91181c2aEcaAC3f00697aDd3Ddf3c` | `0xEf10708d966eE53e0f99af37fF9EB5B08D253EA4` |
+| Tempo 4217           | `0xF4f4a00011B080EbC1E599A765D8bCE7557B97e7` | `0x4Ebb10CB481e5c8c53Be90EcF5F07d6b9A2AcbC8` | `0x73308162C2627f6678d50F750537D3065cF95306` |
+| Base Sepolia 84532   | `0x0A24E9c3b9E31B8258329e187470ACc16497Cec7` | `0xF689748F473B9e7ed48E02Ee0FFFE094EF71E014` | `0xe0ebB7D87ec7C6aEdf15879C73D9E73eD9CB681F` |
+| Tempo Moderato 42431 | `0xd9f2210Dcf1AabA46804e83876606E229323F29b` | `0x03E32465711F7d99bAC4f5bD888AB1fDd0523E9a` | `0x75c59E084D19887db4bCa863F99AbbC7DDCdbF65` |
 
 ## Motivation
 
