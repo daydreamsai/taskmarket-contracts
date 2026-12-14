@@ -275,6 +275,23 @@ contract Rev033CampaignTest is CampaignTestBase {
         assertEq(camp.campaignSettlerWeakenedAt(id), vm.getBlockTimestamp(), "2 left becomes 1");
     }
 
+    /// @dev A settler that used its whole cap has no room left, so re-setting it with any allowance
+    ///      (counted from zero) cannot leave it less: no weakening, even past the cap.
+    function test_CloseGuard_ResettingAnExhaustedCapIsNotAWeakening() public {
+        ITMPCampaign.CampaignParams memory p = _open();
+        p.settlerAllowance = 10;
+        bytes32 id = _create(4, p);
+        _enter(id, alice);
+        _setSettlerPaid(id, 10);
+        _setSettler(id, settler, 1);
+        assertEq(camp.campaignSettlerWeakenedAt(id), 0, "0 left becomes 1");
+        assertEq(camp.getCampaign(id).settlerPaid, 0);
+        _setSettlerPaid(id, 3);
+        _setSettler(id, settler, 1);
+        assertEq(camp.campaignSettlerWeakenedAt(id), 0, "past the cap becomes 1");
+        _close(id);
+    }
+
     /// @dev Writes settlerPaid (slot 1 of the campaign struct, bytes 20-23) without touching the
     ///      rest of that slot.
     function _setSettlerPaid(bytes32 id, uint32 paid) internal {

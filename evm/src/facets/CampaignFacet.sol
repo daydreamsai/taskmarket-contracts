@@ -469,7 +469,8 @@ contract CampaignFacet is ITMPCampaign {
         uint32 cap = c.settlerAllowance;
         if (cap == 0) return true;
         uint32 used = c.settlerPaid;
-        return allowance < (used >= cap ? 0 : cap - used);
+        if (used >= cap) return false;
+        return allowance < cap - used;
     }
 
     /// @inheritdoc ITMPCampaign
