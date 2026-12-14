@@ -173,6 +173,19 @@ struct AppStorage {
     mapping(bytes32 => ITMPCampaign.Campaign) campaigns;
     mapping(bytes32 => mapping(address => ITMPCampaign.CampaignEntry)) campaignEntries;
     uint16 maxCampaignBatch;
+    // Rev033: campaign close guard and parked refunds, kept by CampaignFacet and LibCampaign.
+    // campaignSettlerWeakenedAt is the last time each campaign's settler was replaced, revoked or
+    // had its allowance cut (zero for never); closeCampaign waits one decision window after it
+    // while entries are pending. campaignRefundsOwed is what each requester is owed from campaign
+    // refunds whose transfer failed, paid by claimCampaignRefund; campaignRefundsParked is their
+    // sum, which totalLiabilities includes. Appended at the end per the storage-layout rule.
+    mapping(bytes32 => uint256) campaignSettlerWeakenedAt;
+    mapping(address => uint256) campaignRefundsOwed;
+    uint256 campaignRefundsParked;
+    // Rev033: the owner-set minimum net unit price createCampaign accepts on this chain, at least
+    // LibCampaign.MIN_UNIT_PRICE_FLOOR. Zero means "never set" and reads as
+    // LibCampaign.DEFAULT_MIN_UNIT_PRICE. Appended at the end per the storage-layout rule.
+    uint256 campaignMinUnitPrice;
 }
 
 library LibAppStorage {

@@ -32,10 +32,11 @@ contract Rev032UpgradeTest is Test, DiamondTestHelper {
         MockUSDC usdc = new MockUSDC();
         market = deployDiamond(owner, address(usdc), address(0xFEE0), 750);
         vm.stopPrank();
-        // A rev031 diamond routes none of the campaign selectors.
+        // A rev031 diamond routes none of the campaign selectors, rev033's included.
         IDiamondCut.FacetCut[] memory cut = new IDiamondCut.FacetCut[](1);
-        cut[0] =
-            IDiamondCut.FacetCut(address(0), IDiamondCut.FacetCutAction.Remove, FacetSelectors.selectorsAddedRev032());
+        cut[0] = IDiamondCut.FacetCut(
+            address(0), IDiamondCut.FacetCutAction.Remove, FacetSelectors.campaignFacetSelectors()
+        );
         vm.prank(owner);
         IDiamondCut(address(market)).diamondCut(cut, address(0), "");
         placeAtVersion(address(market), 31);

@@ -15,13 +15,13 @@ import { LibProject } from "../libraries/LibProject.sol";
 import { LibSettlement } from "../libraries/LibSettlement.sol";
 import { LibTaskCreation } from "../libraries/LibTaskCreation.sol";
 import { LibTaskMarket } from "../libraries/LibTaskMarket.sol";
-import { LibTerms } from "../libraries/LibTerms.sol";
 import { ITMPCampaign } from "../interfaces/ITMPCampaign.sol";
 import { ITMPCore } from "../interfaces/ITMPCore.sol";
 import { ITMPEscrow } from "../interfaces/ITMPEscrow.sol";
 import { TMP_CAMPAIGN } from "../interfaces/ITMPModes.sol";
 
-/// @title CampaignFacet -- rev032 campaign mode
+/// @title CampaignFacet -- rev032 campaign mode, with rev033's close guard, parked refunds and
+///        owner-set minimum unit price
 /// @notice A campaign pays a fixed net unit price to each qualifying entrant out of task.reward,
 ///         which is its budget. See ITMPCampaign and the rev032 spec.
 /// @dev Escrow: each settle batch takes unitGross out of task.reward per paid entry, pays the net
@@ -82,7 +82,7 @@ contract CampaignFacet is ITMPCampaign {
         CampaignParams calldata params
     ) private returns (Campaign storage c) {
         uint256 unitPrice = params.unitPrice;
-        if (unitPrice < LibCampaign.MIN_UNIT_PRICE) revert UnitPriceTooLow();
+        if (unitPrice < LibCampaign.minUnitPrice(s)) revert UnitPriceTooLow();
         // The fee is on top of the net price and rounded up, at the fee snapshotted on the task.
         uint256 unitGross = unitPrice + (unitPrice * s.tasks[taskId].feeBps + 9999) / 10000;
         if (reward % unitGross != 0) revert BudgetNotWholeUnits();
@@ -232,7 +232,8 @@ contract CampaignFacet is ITMPCampaign {
     }
 
     /// @dev Pays each payable entry in order until the budget is below one unit; the rest of the
-    ///      batch is left untouched. An entry whose transfer fails stays unpaid and costs nothing.
+    ///      batch is left untouched. An entry whose transfer fails (a USDC transfer to a blocklisted
+    ///      address reverts) stays unpaid and costs nothing.
     function _settleEntries(AppStorage storage s, bytes32 taskId, address[] calldata workers, Batch memory b) private {
         IERC20 token = s.usdcToken;
         uint256 n = workers.length;
@@ -250,7 +251,7 @@ contract CampaignFacet is ITMPCampaign {
             }
             address payout = e.payout;
             e.state = EntryState.Paid;
-            if (!_transfer(token, payout, b.unitPrice)) {
+            if (!LibCampaign.transfer(token, payout, b.unitPrice)) {
                 e.state = EntryState.Entered;
                 emit CampaignEntrySkipped(taskId, worker, SkipReason.TransferFailed);
                 continue;
@@ -282,15 +283,6 @@ contract CampaignFacet is ITMPCampaign {
         return (true, SkipReason.NotEntered);
     }
 
-    /// @dev A USDC transfer to a blocklisted address reverts; that entry is skipped, not the batch.
-    function _transfer(IERC20 token, address to, uint256 amount) private returns (bool ok) {
-        try token.transfer(to, amount) returns (bool r) {
-            ok = r;
-        } catch {
-            ok = false;
-        }
-    }
-
     function _payFees(AppStorage storage s, bytes32 taskId, Batch memory b) private {
         uint256 fee = b.paid * (b.unitGross - b.unitPrice);
         if (fee != 0) {
@@ -303,18 +295,22 @@ contract CampaignFacet is ITMPCampaign {
 
     /// @inheritdoc ITMPCampaign
     /// @dev Records each worker in taskRejectedWorkers and emits SubmissionRejected. Allowed while
-    ///      settlement is paused, and for the settler whatever its allowance.
+    ///      settlement is paused. Rev033: a settler's rejections count against its allowance with
+    ///      its payouts, so a capped settler, even a compromised one, can turn down at most the
+    ///      allowance less what it has used.
     function rejectCampaignEntries(bytes32 taskId, address[] calldata workers) external {
         AppStorage storage s = LibAppStorage.appStorage();
         LibGuards._requireNotPaused(s);
         LibGuards._requireNoRelayedPayment(s);
         LibGuards._nonReentrantBefore(s);
 
-        (ITMPCore.Task storage task, Campaign storage c,) = _startBatch(s, taskId, workers);
+        (ITMPCore.Task storage task, Campaign storage c, bool bySettler) = _startBatch(s, taskId, workers);
         LibHooksV2.snap(taskId, uint8(task.status));
         uint256 balanceBefore = LibEscrow.balance(s);
 
         uint32 pending = c.pending;
+        uint32 used = c.settlerPaid;
+        uint32 allowance = bySettler ? c.settlerAllowance : 0;
         uint256 n = workers.length;
         for (uint256 i; i < n; ++i) {
             address worker = workers[i];
@@ -326,15 +322,19 @@ contract CampaignFacet is ITMPCampaign {
                 why = SkipReason.AlreadyPaid;
             } else if (s.taskRejectedWorkers[taskId][worker]) {
                 why = SkipReason.Rejected;
+            } else if (allowance != 0 && used >= allowance) {
+                why = SkipReason.AllowanceExhausted;
             } else {
                 s.taskRejectedWorkers[taskId][worker] = true;
                 --pending;
+                if (bySettler) ++used;
                 emit ITMPCore.SubmissionRejected(taskId, worker);
                 continue;
             }
             emit CampaignEntrySkipped(taskId, worker, why);
         }
         c.pending = pending;
+        if (bySettler) c.settlerPaid = used;
         _afterBatch(s, taskId, task, c, false, balanceBefore);
         LibGuards._nonReentrantAfter(s);
     }
@@ -434,7 +434,11 @@ contract CampaignFacet is ITMPCampaign {
     /// @inheritdoc ITMPCampaign
     /// @dev Zero revokes the settler, leaving the requester as the only one who settles. The
     ///      allowance counts the new settler's payouts from zero. Fixed while closing, so the
-    ///      requester cannot take settlement of the held units away from the settler.
+    ///      requester cannot take settlement of the held units away from the settler. Rev033: a
+    ///      change that weakens the settler records its time, and closeCampaign waits a decision
+    ///      window after it. It weakens when it replaces or revokes the settler, or keeps it with
+    ///      less room than it had: a cap where there was none, or a cap below the old cap less
+    ///      what the settler had used of it.
     function setCampaignSettler(bytes32 taskId, address settler, uint32 allowance) external {
         AppStorage storage s = LibAppStorage.appStorage();
         LibGuards._requireNotPaused(s);
@@ -447,6 +451,10 @@ contract CampaignFacet is ITMPCampaign {
             settler != address(0)
                 && (settler == task.requester || s.campaignEntries[taskId][settler].state != EntryState.None)
         ) revert InvalidSettler();
+        address previous = c.settler;
+        if (previous != address(0) && (settler != previous || _lessRoom(c, allowance))) {
+            s.campaignSettlerWeakenedAt[taskId] = block.timestamp;
+        }
         c.settler = settler;
         c.settlerAllowance = allowance;
         c.settlerPaid = 0;
@@ -454,11 +462,25 @@ contract CampaignFacet is ITMPCampaign {
         LibGuards._nonReentrantAfter(s);
     }
 
+    /// @dev Whether re-setting the same settler with `allowance` (counted from zero) leaves it fewer
+    ///      payouts and rejections than it has left now. Zero is no cap.
+    function _lessRoom(Campaign storage c, uint32 allowance) private view returns (bool) {
+        if (allowance == 0) return false;
+        uint32 cap = c.settlerAllowance;
+        if (cap == 0) return true;
+        uint32 used = c.settlerPaid;
+        return allowance < (used >= cap ? 0 : cap - used);
+    }
+
     /// @inheritdoc ITMPCampaign
     /// @dev Ends entry at once and refunds the budget except one unit for each pending entry. With
     ///      none pending the campaign ends now; otherwise those units stay for settlement and
     ///      rejection for terms.decisionWindowSecs (to the settle grace after expiry at the
-    ///      latest), after which finishCampaign refunds what is left.
+    ///      latest), after which finishCampaign refunds what is left. Rev033: while entries are
+    ///      pending, refused until a decision window after the settler was last weakened, so the
+    ///      settler of record is the one the held units wait for. Restoring a settler within the
+    ///      window does not clear the wait. The time the revert reports is capped at the settle
+    ///      grace: a wait that runs past it means no close, and the campaign ends by refundExpired.
     function closeCampaign(bytes32 taskId) external {
         AppStorage storage s = LibAppStorage.appStorage();
         LibGuards._requireNotPaused(s);
@@ -469,6 +491,13 @@ contract CampaignFacet is ITMPCampaign {
         if (c.closingUntil != 0) revert CampaignIsClosing();
         uint256 graceEnd = LibCampaign.graceEnd(s, taskId);
         if (block.timestamp > graceEnd) revert SettleGraceOver();
+        uint256 window = LibCampaign.decisionWindow(s, taskId);
+        uint256 pending = c.pending;
+        uint256 weakenedAt = s.campaignSettlerWeakenedAt[taskId];
+        if (pending != 0 && weakenedAt != 0 && block.timestamp < weakenedAt + window) {
+            uint256 closableAt = weakenedAt + window;
+            revert SettlerChangeTooRecent(closableAt < graceEnd ? closableAt : graceEnd);
+        }
         LibHooksV2.snap(taskId, uint8(task.status));
         uint256 balanceBefore = LibEscrow.balance(s);
 
@@ -476,18 +505,16 @@ contract CampaignFacet is ITMPCampaign {
         // Floors the reward to whole units on purpose; the remainder is refunded below.
         // slither-disable-next-line divide-before-multiply
         uint256 units = task.reward / unitGross;
-        uint256 pending = c.pending;
         uint256 held = (pending < units ? pending : units) * unitGross;
         uint256 refund = task.reward - held;
         task.reward = held;
-        if (refund != 0 && !LibProject.payRequester(s, taskId, refund)) revert ITMPCore.RefundFailed();
+        LibCampaign.refundRequester(s, taskId, refund);
 
         // Stays 0 when nothing is held, which CampaignClosed reports as no settle window.
         // slither-disable-next-line uninitialized-local
         uint256 settleUntil;
         if (held != 0) {
-            uint32 w = LibTerms.terms(s, taskId).decisionWindowSecs;
-            settleUntil = block.timestamp + (w == 0 ? LibTerms.DEFAULT_DECISION_WINDOW_SECS : w);
+            settleUntil = block.timestamp + window;
             if (settleUntil > graceEnd) settleUntil = graceEnd;
             c.closingUntil = SafeCast.toUint40(settleUntil);
             if (c.paused) {
@@ -528,19 +555,22 @@ contract CampaignFacet is ITMPCampaign {
         LibGuards._nonReentrantAfter(s);
     }
 
-    /// @dev Refunds what is left of the budget and ends the task: Accepted when any entry was paid,
-    ///      with the requester's one completed feedback, otherwise Cancelled. Then the settlement
-    ///      record and the after-callbacks, best effort, as at any exit.
+    /// @dev Refunds what is left of the budget (parked if the transfer fails) and ends the task:
+    ///      Accepted when any entry was paid, otherwise Cancelled. Then the settlement record and the
+    ///      after-callbacks, best effort, as at any exit. Rev033: the requester's one completed
+    ///      feedback only when no entry is left pending; with entries left undecided it gets none.
     function _end(AppStorage storage s, bytes32 taskId, ITMPCore.Task storage task, Campaign storage c) private {
         uint256 refund = task.reward;
         task.reward = 0;
         bool paidAny = c.settledCount != 0;
         ITMPCore.TaskStatus status = paidAny ? ITMPCore.TaskStatus.Accepted : ITMPCore.TaskStatus.Cancelled;
         task.status = status;
-        if (refund != 0 && !LibProject.payRequester(s, taskId, refund)) revert ITMPCore.RefundFailed();
+        LibCampaign.refundRequester(s, taskId, refund);
         emit CampaignEnded(taskId, status, refund);
         if (paidAny) {
-            LibFeedback.requester(s, taskId, task.requester, 0, LibFeedback.COMPLETED, TMP_CAMPAIGN);
+            if (c.pending == 0) {
+                LibFeedback.requester(s, taskId, task.requester, 0, LibFeedback.COMPLETED, TMP_CAMPAIGN);
+            }
             // A campaign ends without a verdict; completion hooks get the empty one.
             // slither-disable-next-line uninitialized-local
             ITMPCore.Verdict memory none;
@@ -612,6 +642,46 @@ contract CampaignFacet is ITMPCampaign {
     }
 
     /// @inheritdoc ITMPCampaign
+    function campaignMinUnitPrice() external view returns (uint256) {
+        return LibCampaign.minUnitPrice(LibAppStorage.appStorage());
+    }
+
+    /// @inheritdoc ITMPCampaign
+    function campaignRefundOwed(address requester) external view returns (uint256) {
+        return LibAppStorage.appStorage().campaignRefundsOwed[requester];
+    }
+
+    /// @inheritdoc ITMPCampaign
+    function campaignRefundsParked() external view returns (uint256) {
+        return LibAppStorage.appStorage().campaignRefundsParked;
+    }
+
+    /// @inheritdoc ITMPCampaign
+    function campaignSettlerWeakenedAt(bytes32 taskId) external view returns (uint256) {
+        return LibAppStorage.appStorage().campaignSettlerWeakenedAt[taskId];
+    }
+
+    /// @inheritdoc ITMPCampaign
+    /// @dev Anyone may push the payment, and only to the requester it is owed to, so a blocklisted
+    ///      requester is paid if and when its address can receive again. A failed transfer reverts
+    ///      and leaves the amount owed.
+    function claimCampaignRefund(address requester) external {
+        AppStorage storage s = LibAppStorage.appStorage();
+        LibGuards._requireNotPaused(s);
+        LibGuards._requireNoRelayedPayment(s);
+        LibGuards._nonReentrantBefore(s);
+        uint256 amount = s.campaignRefundsOwed[requester];
+        if (amount == 0) revert NothingToClaim();
+        s.campaignRefundsOwed[requester] = 0;
+        s.campaignRefundsParked -= amount;
+        s.totalLiabilities -= amount;
+        if (!s.usdcToken.transfer(requester, amount)) revert ITMPCore.RefundFailed();
+        emit CampaignRefundClaimed(requester, amount);
+        LibEscrow.requireSolvent(s);
+        LibGuards._nonReentrantAfter(s);
+    }
+
+    /// @inheritdoc ITMPCampaign
     /// @dev Owner only, from 1 to MAX_CAMPAIGN_BATCH. A chain whose new storage slots cost more gas
     ///      sets it lower, so a full batch to fresh recipients fits its relay ceiling.
     function setMaxCampaignBatch(uint16 newMaximum) external {
@@ -619,5 +689,18 @@ contract CampaignFacet is ITMPCampaign {
         if (newMaximum == 0 || newMaximum > LibCampaign.MAX_CAMPAIGN_BATCH) revert InvalidMaxCampaignBatch();
         LibAppStorage.appStorage().maxCampaignBatch = newMaximum;
         emit MaxCampaignBatchUpdated(newMaximum);
+    }
+
+    /// @inheritdoc ITMPCampaign
+    /// @dev Owner only. A chain whose settle gas costs more keeps a higher minimum, so a payout is
+    ///      worth its settler's gas.
+    function setCampaignMinUnitPrice(uint256 newMinimum) external {
+        LibDiamond.enforceIsContractOwner();
+        if (newMinimum < LibCampaign.MIN_UNIT_PRICE_FLOOR) revert CampaignMinUnitPriceTooLow();
+        if (newMinimum > LibCampaign.MIN_UNIT_PRICE_CEILING) revert CampaignMinUnitPriceTooHigh();
+        AppStorage storage s = LibAppStorage.appStorage();
+        uint256 previous = LibCampaign.minUnitPrice(s);
+        s.campaignMinUnitPrice = newMinimum;
+        emit CampaignMinUnitPriceSet(previous, newMinimum);
     }
 }

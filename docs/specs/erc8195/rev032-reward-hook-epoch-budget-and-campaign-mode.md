@@ -161,7 +161,7 @@ At creation the facet computes `fee = ceil(unitPrice * feeBps / 10000)` from the
 the task and stores `unitGross = unitPrice + fee`. Both are fixed for the campaign's life: a later
 change to the default fee does not reprice it. At 750 bps a 0.10 USDC unit costs 0.1075 USDC.
 Creation reverts `UnitPriceTooLow` below 0.10 USDC (`LibCampaign.MIN_UNIT_PRICE`, 100000 at six
-decimals).
+decimals; rev033 makes the minimum an owner-set parameter that reads 0.10 until the owner sets it).
 
 **Budget.** The budget is `task.reward`; there is no separate remaining-budget field. Creation
 reverts `BudgetNotWholeUnits` unless `reward % unitGross == 0`, top-ups add whole units and each
@@ -272,10 +272,14 @@ no pending entry is left; otherwise, once `closingUntil` has passed, anyone may 
 since the held units are open to no new entry.
 
 The close also clears a pause, emitting `CampaignPaused(taskId, false)`, and while closing the
-requester can neither pause settlement nor change or revoke the settler. What the hold-back
-guarantees is therefore this: each pending entry is either paid by the settler during the grace or
-turned down by a rejection that is on-chain and visible (`SubmissionRejected`). A requester cannot
-close a campaign and then quietly stop settlement to recover the held units. It does not guarantee
+requester can neither pause settlement nor change or revoke the settler. The hold-back covers the
+settler as it is at the close: each pending entry is either paid by that settler during the grace or
+turned down by a rejection that is on-chain and visible (`SubmissionRejected`). In rev032 the
+settler is fixed only from the close, so a requester can revoke the settler or cut its allowance
+just before closing; the pending entries are then neither paid nor visibly rejected, and
+`finishCampaign` refunds the held units. Rev033 closes that gap: `closeCampaign` waits one decision
+window after the settler was last replaced, revoked or capped lower while entries are pending (see
+the rev033 document). It does not guarantee
 payment: the requester may still reject entries during the grace, and an entry the settler skips
 (a Proven worker below the thresholds, a failed transfer, the settler's allowance spent) stays
 pending and its unit is refunded by `finishCampaign`. On a campaign with no settler, the Proven

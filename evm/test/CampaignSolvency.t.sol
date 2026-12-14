@@ -15,8 +15,9 @@ import { taskConfig } from "./helpers/TaskConfigHelper.sol";
 import { noEvaluatorConfig } from "./helpers/EvaluatorConfigHelper.sol";
 
 /// @dev The escrow books across any sequence of campaign actions: the diamond's balance always
-///      equals totalLiabilities, which equals what the open tasks still hold, and a Bounty created
-///      beside the campaign keeps its whole escrow.
+///      equals totalLiabilities, which equals what the open tasks still hold plus the refunds
+///      parked for a blocklisted requester (rev033), and a Bounty created beside the campaign keeps
+///      its whole escrow.
 contract CampaignSolvencyTest is CampaignTestBase {
     uint256 internal constant WORKERS = 10;
     uint256 internal constant BOUNTY_REWARD = 5e6;
@@ -45,17 +46,30 @@ contract CampaignSolvencyTest is CampaignTestBase {
     }
 
     function testFuzz_Solvency_AcrossAnySequence(uint256 seed) public {
+        // Half the runs start with the requester blocklisted, so refunds park often.
+        if (seed % 2 == 0) {
+            vm.prank(owner);
+            usdc.blacklist(requester);
+        }
         for (uint256 step; step < 40; ++step) {
             uint256 r = uint256(keccak256(abi.encode(seed, step)));
             _act(r);
             _assertBooks();
         }
-        // Whatever happened, the campaign can always be brought to an end.
-        vm.warp(block.timestamp + DURATION + 30 days);
+        // Whatever happened, the campaign can always be brought to an end, blocklisted requester
+        // or not, and a parked refund can always be claimed once the requester can receive.
+        vm.warp(vm.getBlockTimestamp() + DURATION + 30 days);
         if (_status(id) == ITMPCore.TaskStatus.Open) {
             if (camp.getCampaign(id).closingUntil != 0) camp.finishCampaign(id);
             else market.refundExpired(id, 0);
         }
+        _assertBooks();
+        assertEq(market.totalLiabilities(), BOUNTY_REWARD + camp.campaignRefundsParked(), "the bounty and parked");
+        if (usdc.isBlacklisted(requester)) {
+            vm.prank(owner);
+            usdc.unBlacklist(requester);
+        }
+        if (camp.campaignRefundOwed(requester) != 0) camp.claimCampaignRefund(requester);
         _assertBooks();
         assertEq(market.totalLiabilities(), BOUNTY_REWARD, "only the bounty is owed");
         uint256 paidOut;
@@ -67,7 +81,7 @@ contract CampaignSolvencyTest is CampaignTestBase {
     }
 
     function _act(uint256 r) internal {
-        uint256 op = r % 10;
+        uint256 op = r % 13;
         address caller = (r >> 8) % 2 == 0 ? settler : requester;
         if (op <= 2) {
             try forwarder.relay(
@@ -102,10 +116,25 @@ contract CampaignSolvencyTest is CampaignTestBase {
                 vm.prank(requester);
                 try camp.closeCampaign(id) { } catch { }
             }
-        } else {
-            vm.warp(block.timestamp + (r >> 48) % 3 days);
+        } else if (op == 9) {
+            vm.warp(vm.getBlockTimestamp() + (r >> 48) % 3 days);
             try camp.finishCampaign(id) { } catch { }
             try market.refundExpired(id, 0) { } catch { }
+        } else if (op == 10) {
+            // Rev033: the requester is blocklisted and unlisted at random, so any refund may park.
+            vm.startPrank(owner);
+            if (usdc.isBlacklisted(requester)) usdc.unBlacklist(requester);
+            else usdc.blacklist(requester);
+            vm.stopPrank();
+        } else if (op == 11) {
+            // Rev033: revoke, restore, cap, cut or lift the settler, weakening or not.
+            uint256 kind = (r >> 72) % 4;
+            address who = kind == 0 ? address(0) : settler;
+            uint32 cap = kind == 3 ? 0 : uint32(1 + (r >> 80) % 4);
+            vm.prank(requester);
+            try camp.setCampaignSettler(id, who, cap) { } catch { }
+        } else {
+            try camp.claimCampaignRefund(requester) { } catch { }
         }
     }
 
@@ -119,7 +148,13 @@ contract CampaignSolvencyTest is CampaignTestBase {
 
     function _assertBooks() internal view {
         uint256 owedCampaign = _status(id) == ITMPCore.TaskStatus.Open ? market.getTask(id).reward : 0;
-        assertEq(market.totalLiabilities(), owedCampaign + BOUNTY_REWARD, "liabilities equal what the open tasks hold");
+        uint256 parked = camp.campaignRefundsParked();
+        assertEq(parked, camp.campaignRefundOwed(requester), "one requester, so its owed is the whole parked sum");
+        assertEq(
+            market.totalLiabilities(),
+            owedCampaign + BOUNTY_REWARD + parked,
+            "liabilities equal what the open tasks hold plus parked refunds"
+        );
         assertEq(usdc.balanceOf(address(market)), market.totalLiabilities(), "balance equals liabilities");
         (uint256 booked,) = market.escrowRecord(bounty);
         assertEq(booked, BOUNTY_REWARD, "the bystander keeps its escrow");
@@ -127,8 +162,8 @@ contract CampaignSolvencyTest is CampaignTestBase {
         ITMPCampaign.Campaign memory c = camp.getCampaign(id);
         uint256 paid = c.settledCount;
         // The requester starts with nothing (the forwarder pays its funding), so all it holds came back.
-        uint256 refunded = usdc.balanceOf(requester);
-        assertEq(paid * GROSS + owedCampaign + refunded, funded, "every unit funded is paid, held or refunded");
+        uint256 refunded = usdc.balanceOf(requester) + parked;
+        assertEq(paid * GROSS + owedCampaign + refunded, funded, "every unit funded is paid, held, refunded or parked");
     }
 }
 

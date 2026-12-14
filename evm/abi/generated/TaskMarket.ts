@@ -5073,6 +5073,31 @@ export const TaskMarketABI = [
   },
   {
     "type": "event",
+    "name": "CampaignRefundParked",
+    "inputs": [
+      {
+        "name": "taskId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "requester",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "ClaimReleased",
     "inputs": [
       {
@@ -8614,6 +8639,70 @@ export const TaskMarketABI = [
   },
   {
     "type": "function",
+    "name": "campaignMinUnitPrice",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "campaignRefundOwed",
+    "inputs": [
+      {
+        "name": "requester",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "campaignRefundsParked",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "campaignSettlerWeakenedAt",
+    "inputs": [
+      {
+        "name": "taskId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "campaignUnitsLeft",
     "inputs": [
       {
@@ -8630,6 +8719,19 @@ export const TaskMarketABI = [
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "claimCampaignRefund",
+    "inputs": [
+      {
+        "name": "requester",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -9034,6 +9136,19 @@ export const TaskMarketABI = [
   },
   {
     "type": "function",
+    "name": "setCampaignMinUnitPrice",
+    "inputs": [
+      {
+        "name": "newMinimum",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "setCampaignPaused",
     "inputs": [
       {
@@ -9353,6 +9468,25 @@ export const TaskMarketABI = [
   },
   {
     "type": "event",
+    "name": "CampaignMinUnitPriceSet",
+    "inputs": [
+      {
+        "name": "previous",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "current",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "CampaignPaused",
     "inputs": [
       {
@@ -9366,6 +9500,25 @@ export const TaskMarketABI = [
         "type": "bool",
         "indexed": false,
         "internalType": "bool"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "CampaignRefundClaimed",
+    "inputs": [
+      {
+        "name": "requester",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
       }
     ],
     "anonymous": false
@@ -9476,6 +9629,16 @@ export const TaskMarketABI = [
   },
   {
     "type": "error",
+    "name": "CampaignMinUnitPriceTooHigh",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "CampaignMinUnitPriceTooLow",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "CampaignNotClosing",
     "inputs": []
   },
@@ -9532,6 +9695,11 @@ export const TaskMarketABI = [
   },
   {
     "type": "error",
+    "name": "NothingToClaim",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "SettleGraceOpen",
     "inputs": []
   },
@@ -9539,6 +9707,17 @@ export const TaskMarketABI = [
     "type": "error",
     "name": "SettleGraceOver",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "SettlerChangeTooRecent",
+    "inputs": [
+      {
+        "name": "closableAt",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
   },
   {
     "type": "error",

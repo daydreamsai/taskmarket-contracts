@@ -30,6 +30,7 @@ import { Rev029Upgrade } from "../script/upgrades/Rev029Upgrade.s.sol";
 import { Rev030Upgrade } from "../script/upgrades/Rev030Upgrade.s.sol";
 import { Rev031Upgrade } from "../script/upgrades/Rev031Upgrade.s.sol";
 import { Rev032Upgrade } from "../script/upgrades/Rev032Upgrade.s.sol";
+import { Rev033Upgrade } from "../script/upgrades/Rev033Upgrade.s.sol";
 import { DiamondTestHelper } from "./helpers/DiamondTestHelper.sol";
 import { ITMPDiamond } from "../src/interfaces/ITMPDiamond.sol";
 
@@ -98,7 +99,8 @@ contract DiamondSelectorParityTest is Test, DiamondTestHelper {
     ///        - rev027's reserved-worker and project selectors are removed (rev027 Adds them);
     ///        - rev028's hook dispatch and Task Hook V2 selectors are removed (rev028 Adds them);
     ///        - rev029's raiseGrantCap and owner transfer selectors are removed (rev029 Adds them);
-    ///        - rev032's campaign selectors are removed (rev032 Adds them).
+    ///        - rev032's campaign selectors are removed (rev032 Adds them);
+    ///        - rev033's campaign selectors are removed (rev033 Adds them).
     ///
     ///      Only routing is reconstructed, never bytecode: this repo contains no historical facet
     ///      source, so every facet here is built from current code. That limitation is inherent
@@ -131,7 +133,7 @@ contract DiamondSelectorParityTest is Test, DiamondTestHelper {
 
         bytes4[] memory rev026Selectors = _rev026Selectors();
 
-        IDiamondCut.FacetCut[] memory cuts = new IDiamondCut.FacetCut[](10);
+        IDiamondCut.FacetCut[] memory cuts = new IDiamondCut.FacetCut[](11);
         cuts[0] = IDiamondCut.FacetCut(coreFacet, IDiamondCut.FacetCutAction.Add, preRev014CreateTask);
         cuts[1] = IDiamondCut.FacetCut(address(0), IDiamondCut.FacetCutAction.Remove, rev017AdminSelectors);
         cuts[2] = IDiamondCut.FacetCut(address(0), IDiamondCut.FacetCutAction.Remove, rev024AdminSelectors);
@@ -149,6 +151,9 @@ contract DiamondSelectorParityTest is Test, DiamondTestHelper {
         );
         cuts[9] = IDiamondCut.FacetCut(
             address(0), IDiamondCut.FacetCutAction.Remove, FacetSelectors.selectorsAddedRev032()
+        );
+        cuts[10] = IDiamondCut.FacetCut(
+            address(0), IDiamondCut.FacetCutAction.Remove, FacetSelectors.selectorsAddedRev033()
         );
 
         vm.prank(owner);
@@ -237,6 +242,7 @@ contract DiamondSelectorParityTest is Test, DiamondTestHelper {
         new Rev030Upgrade().run();
         new Rev031Upgrade().run();
         new Rev032Upgrade().run();
+        new Rev033Upgrade().run();
     }
 
     /// @dev The one reconstruction _runFullSequence documents: unroute the rev018 evaluator-aware

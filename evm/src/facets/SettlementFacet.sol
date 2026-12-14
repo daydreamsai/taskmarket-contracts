@@ -15,6 +15,7 @@ import { LibTerms } from "../libraries/LibTerms.sol";
 import { LibFeedback } from "../libraries/LibFeedback.sol";
 import { LibCampaign } from "../libraries/LibCampaign.sol";
 import { ITMPCore } from "../interfaces/ITMPCore.sol";
+import { ITMPCampaign } from "../interfaces/ITMPCampaign.sol";
 import { ITMPEvaluator } from "../interfaces/ITMPEvaluator.sol";
 import {
     TMP_BOUNTY,
@@ -702,7 +703,13 @@ contract SettlementFacet {
             s.totalFeesCollected += evaluatorForfeited;
         }
 
-        if (!LibProject.payRequester(s, taskId, refundAmount)) revert ITMPCore.RefundFailed();
+        // Rev033: a campaign's refund is parked for the requester if its transfer fails, so its
+        // expiry is never blocked.
+        if (task.mode == CAMPAIGN) {
+            LibCampaign.refundRequester(s, taskId, refundAmount);
+        } else if (!LibProject.payRequester(s, taskId, refundAmount)) {
+            revert ITMPCore.RefundFailed();
+        }
 
         // The delivered branches below are defensive. refundExpired reverts DeliveryPending whenever a
         // Claim, Pitch or Auction task with an evaluator has a deliverable, and a Bounty or Benchmark
@@ -730,8 +737,10 @@ contract SettlementFacet {
 
         emit ITMPCore.TaskExpired(taskId, task.requester, refundAmount);
 
-        // Rev032: a campaign that paid any entry gives its requester one completed feedback.
-        if (task.mode == CAMPAIGN && s.campaigns[taskId].settledCount != 0) {
+        // Rev032: a campaign that paid any entry gives its requester one completed feedback; since
+        // rev033 only when no entry is left pending.
+        ITMPCampaign.Campaign storage c = s.campaigns[taskId];
+        if (task.mode == CAMPAIGN && c.settledCount != 0 && c.pending == 0) {
             LibFeedback.requester(s, taskId, task.requester, requesterAgentId, LibFeedback.COMPLETED, task.mode);
         }
 

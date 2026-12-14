@@ -54,9 +54,10 @@ interface ITMPCampaign {
 
     /// @notice A campaign's stored configuration and counters, two storage slots.
     /// @dev pending counts entries neither settled nor rejected. settlerAllowance caps the payouts
-    ///      the settler may make (0 = no cap) and settlerPaid counts them since the settler was
-    ///      last set. closingUntil is zero until the requester closes the campaign while entries
-    ///      are pending; it is then the end of the settle grace those entries are held for.
+    ///      and rejections the settler may make (0 = no cap) and settlerPaid counts them since the
+    ///      settler was last set (rejections count since rev033). closingUntil is zero until the
+    ///      requester closes the campaign while entries are pending; it is then the end of the
+    ///      settle grace those entries are held for.
     struct Campaign {
         address settler;
         CampaignType campaignType;
@@ -108,6 +109,12 @@ interface ITMPCampaign {
     ///         was paid, otherwise Cancelled. An expired campaign ends through refundExpired.
     event CampaignEnded(bytes32 indexed taskId, ITMPCore.TaskStatus status, uint256 refunded);
     event MaxCampaignBatchUpdated(uint16 maxCampaignBatch);
+    /// @notice Rev033: a refund to the requester failed (for example, a USDC-blocklisted
+    ///         requester) and is owed to it instead; claimCampaignRefund pays it.
+    event CampaignRefundParked(bytes32 indexed taskId, address indexed requester, uint256 amount);
+    event CampaignRefundClaimed(address indexed requester, uint256 amount);
+    /// @notice Rev033: the owner changed the campaign minimum unit price; both are effective values.
+    event CampaignMinUnitPriceSet(uint256 previous, uint256 current);
 
     // -------------------------------------------------------------------------
     // Errors
@@ -132,6 +139,15 @@ interface ITMPCampaign {
     error SettleGraceOpen();
     error InvalidUnits();
     error InvalidMaxCampaignBatch();
+    /// @notice Rev033: the settler was weakened less than one decision window ago and entries are
+    ///         pending. `closableAt` is when the close is allowed, capped at the settle grace's end;
+    ///         a wait that runs past the grace means no close, and the campaign ends by refundExpired.
+    error SettlerChangeTooRecent(uint256 closableAt);
+    error NothingToClaim();
+    /// @notice Rev033: the owner tried to set a minimum unit price above MIN_UNIT_PRICE_CEILING.
+    error CampaignMinUnitPriceTooHigh();
+    /// @notice Rev033: the owner tried to set a minimum unit price below MIN_UNIT_PRICE_FLOOR.
+    error CampaignMinUnitPriceTooLow();
 
     // -------------------------------------------------------------------------
     // Functions
@@ -182,4 +198,25 @@ interface ITMPCampaign {
     function maxCampaignBatch() external view returns (uint256);
 
     function setMaxCampaignBatch(uint16 newMaximum) external;
+
+    /// @notice Rev033: pay `requester` the campaign refunds parked for it (permissionless; the
+    ///         funds go only to `requester`).
+    function claimCampaignRefund(address requester) external;
+
+    function campaignRefundOwed(address requester) external view returns (uint256);
+
+    /// @notice Rev033: the sum of every parked refund not yet claimed, which totalLiabilities includes.
+    function campaignRefundsParked() external view returns (uint256);
+
+    /// @notice Rev033: the last time the campaign's settler was replaced, revoked or had its
+    ///         allowance cut (0 for never).
+    function campaignSettlerWeakenedAt(bytes32 taskId) external view returns (uint256);
+
+    /// @notice Rev033: the smallest net unit price createCampaign accepts on this chain: the
+    ///         owner-set value, or 100000 (0.10 USDC) while unset.
+    function campaignMinUnitPrice() external view returns (uint256);
+
+    /// @notice Rev033: owner only. Set the minimum net unit price for campaigns created from now on,
+    ///         at least 1 base unit. Running campaigns keep their unit price.
+    function setCampaignMinUnitPrice(uint256 newMinimum) external;
 }

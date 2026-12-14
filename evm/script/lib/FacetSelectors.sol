@@ -755,8 +755,13 @@ library FacetSelectors {
         s[0] = sel;
     }
 
-    /// @dev rev032: campaign mode. Every selector is new in rev032.
+    /// @dev The whole CampaignFacet: the rev032 set and the selectors rev033 Adds.
     function campaignFacetSelectors() internal pure returns (bytes4[] memory s) {
+        s = _concat(campaignFacetSelectorsRev032(), selectorsAddedRev033());
+    }
+
+    /// @dev rev032: campaign mode as rev032 added it. Every selector was new in rev032.
+    function campaignFacetSelectorsRev032() internal pure returns (bytes4[] memory s) {
         s = new bytes4[](15);
         s[0] = CampaignFacet.createCampaign.selector;
         s[1] = CampaignFacet.enterCampaign.selector;
@@ -775,9 +780,22 @@ library FacetSelectors {
         s[14] = CampaignFacet.setMaxCampaignBatch.selector;
     }
 
-    /// @dev rev032: every selector rev032 Adds (the whole CampaignFacet).
+    /// @dev rev032: every selector rev032 Adds (the whole CampaignFacet as rev032 built it).
     function selectorsAddedRev032() internal pure returns (bytes4[] memory s) {
-        s = campaignFacetSelectors();
+        s = campaignFacetSelectorsRev032();
+    }
+
+    /// @dev rev033: the parked-refund claim, the close-guard views and the owner-set minimum unit
+    ///      price, Added to CampaignFacet. claimCampaignRefund stays first: the upgrade script's
+    ///      resume check tests routing against it.
+    function selectorsAddedRev033() internal pure returns (bytes4[] memory s) {
+        s = new bytes4[](6);
+        s[0] = CampaignFacet.claimCampaignRefund.selector;
+        s[1] = CampaignFacet.campaignRefundOwed.selector;
+        s[2] = CampaignFacet.campaignRefundsParked.selector;
+        s[3] = CampaignFacet.campaignSettlerWeakenedAt.selector;
+        s[4] = CampaignFacet.campaignMinUnitPrice.selector;
+        s[5] = CampaignFacet.setCampaignMinUnitPrice.selector;
     }
 
     /// @dev rev028: Task Hook V2 views, owner settings, per-action data and the settlement record.

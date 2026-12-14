@@ -388,7 +388,7 @@
     "t_struct(AppStorage)_storage": {
       "label": "struct AppStorage",
       "encoding": "inplace",
-      "numberOfBytes": "2208",
+      "numberOfBytes": "2336",
       "members": [
         {
           "label": "usdcToken",
@@ -815,6 +815,30 @@
           "slot": "68",
           "offset": 0,
           "type": "t_uint16"
+        },
+        {
+          "label": "campaignSettlerWeakenedAt",
+          "slot": "69",
+          "offset": 0,
+          "type": "t_mapping(t_bytes32,t_uint256)"
+        },
+        {
+          "label": "campaignRefundsOwed",
+          "slot": "70",
+          "offset": 0,
+          "type": "t_mapping(t_address,t_uint256)"
+        },
+        {
+          "label": "campaignRefundsParked",
+          "slot": "71",
+          "offset": 0,
+          "type": "t_uint256"
+        },
+        {
+          "label": "campaignMinUnitPrice",
+          "slot": "72",
+          "offset": 0,
+          "type": "t_uint256"
         }
       ]
     },

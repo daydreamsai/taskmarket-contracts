@@ -75,7 +75,9 @@ contract CampaignTest is CampaignTestBase {
 
     function test_Create_Reverts() public {
         uint256 reward = 2 * GROSS;
-        ITMPCampaign.CampaignParams memory p = _params(ITMPCampaign.CampaignType.Open, settler, 99_999);
+        // One base unit below the effective minimum, the default 0.10 while unset.
+        ITMPCampaign.CampaignParams memory p =
+            _params(ITMPCampaign.CampaignType.Open, settler, camp.campaignMinUnitPrice() - 1);
         vm.expectRevert(ITMPCampaign.UnitPriceTooLow.selector);
         _relay(requester, 2 * 107_499, _createData(2 * 107_499, p, new address[](0)));
 
@@ -491,11 +493,13 @@ contract CampaignTest is CampaignTestBase {
     /// @dev The budget is always a whole number of units (creation, top-ups and settlement each move
     ///      whole units), so the last unit leaves exactly zero: no dust is ever left to refund.
     function testFuzz_Exhaustion_LeavesNoDust(uint256 price, uint16 feeBps, uint8 units) public {
-        price = bound(price, LibCampaign.MIN_UNIT_PRICE, 50e6);
+        vm.startPrank(owner);
+        camp.setCampaignMinUnitPrice(LibCampaign.MIN_UNIT_PRICE_FLOOR);
+        price = bound(price, camp.campaignMinUnitPrice(), 50e6);
         feeBps = uint16(bound(feeBps, 0, 2000));
         units = uint8(bound(units, 1, 6));
-        vm.prank(owner);
         market.setDefaultFeeBps(feeBps);
+        vm.stopPrank();
         uint256 gross = price + (price * feeBps + 9999) / 10000;
         uint256 reward = gross * units;
         bytes32 id = abi.decode(

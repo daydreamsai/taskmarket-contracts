@@ -83,12 +83,30 @@ contract FacetSelectorsTest is Test {
         _check("selectorsRemovedRev031", FacetSelectors.selectorsRemovedRev031());
         _check("campaignFacetSelectors", FacetSelectors.campaignFacetSelectors());
         _check("selectorsAddedRev032", FacetSelectors.selectorsAddedRev032());
+        _check("campaignFacetSelectorsRev032", FacetSelectors.campaignFacetSelectorsRev032());
+        _check("selectorsAddedRev033", FacetSelectors.selectorsAddedRev033());
     }
 
     /// @dev rev032 Adds the campaign selectors to a diamond that routes every other current list, so
     ///      none may collide with a selector another facet serves.
     function testCampaignSelectorsCollideWithNoOtherFacet() public pure {
-        bytes4[] memory added = FacetSelectors.selectorsAddedRev032();
+        _checkNoCollision(FacetSelectors.selectorsAddedRev032());
+    }
+
+    /// @dev rev033 Adds six selectors to CampaignFacet on a rev032 diamond: none may collide with a
+    ///      selector any facet already serves, CampaignFacet's rev032 set included.
+    function testRev033SelectorsCollideWithNoRoutedSelector() public pure {
+        bytes4[] memory added = FacetSelectors.selectorsAddedRev033();
+        _checkNoCollision(added);
+        bytes4[] memory rev032 = FacetSelectors.campaignFacetSelectorsRev032();
+        for (uint256 i; i < added.length; ++i) {
+            for (uint256 j; j < rev032.length; ++j) {
+                require(added[i] != rev032[j], "rev033 selector collides with a rev032 campaign selector");
+            }
+        }
+    }
+
+    function _checkNoCollision(bytes4[] memory added) internal pure {
         bytes4[][] memory others = new bytes4[][](15);
         others[0] = FacetSelectors.cutFacetSelectors();
         others[1] = FacetSelectors.loupeFacetSelectors();
