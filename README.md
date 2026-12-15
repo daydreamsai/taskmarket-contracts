@@ -19,15 +19,15 @@ cloning: the Foundry libraries under `evm/lib/` are git submodules.
 The standard is [ERC-8195](docs/specs/erc8195/erc-8195.md), and each change to the contracts has a
 revision document beside it in [`docs/specs/erc8195/`](docs/specs/erc8195/). The Diamond reports the
 revision it runs with `diamondVersion()`. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) lists what
-each of the sixteen facets serves, and [`docs/SECURITY.md`](docs/SECURITY.md) lists who may call what
+each of the seventeen facets serves, and [`docs/SECURITY.md`](docs/SECURITY.md) lists who may call what
 and the deadline rules.
 
 | Chain                    | Chain id | `diamondVersion()` on 2026-12-15 |
 | ------------------------ | -------- | -------------------------------- |
-| Base Sepolia             | 84532    | 34                               |
-| Tempo Testnet (Moderato) | 42431    | 34                               |
-| Base Mainnet             | 8453     | 33                               |
-| Tempo Mainnet            | 4217     | 33                               |
+| Base Sepolia             | 84532    | 35                               |
+| Tempo Testnet (Moderato) | 42431    | 35                               |
+| Base Mainnet             | 8453     | 35                               |
+| Tempo Mainnet            | 4217     | 35                               |
 
 The values come from on-chain reads on 2026-12-15. Read `diamondVersion()` on chain before relying on this table.
 
@@ -43,6 +43,7 @@ The values come from on-chain reads on 2026-12-15. Read `diamondVersion()` on ch
 | rev032   | Campaign mode                                                                                                                                                     |
 | rev033   | Campaign close guard, parked refunds and an owner-set minimum unit price                                                                                          |
 | rev034   | An evaluator can send the delivery under its review back for a revision (`requestRevision`, `RevisionRequested`)                                                  |
+| rev035   | A task can name a backup evaluator who takes the seat once if the evaluator times out (`setBackupEvaluator`); the owner's switch is off on every chain            |
 
 ## Sponsored Tasks deployments by chain
 

@@ -2,9 +2,9 @@
 
 ## Status
 
-Implemented and live on Base Sepolia (84532) and Tempo Moderato (42431) since 2026-12-15; each of
-those diamonds reads `diamondVersion()` 34. Not deployed on any mainnet yet: Base (8453) and Tempo
-(4217) read 33. These facts come from on-chain reads on 2026-12-15. Rev034 is one facet cut: it replaces `SettlementFacet`, `WorkerFacet`,
+Implemented and live on all four chains since 2026-12-15: Base Sepolia (84532), Tempo Moderato (42431),
+Base (8453) and Tempo (4217). Each diamond read `diamondVersion()` 34 after its cut; rev035 has since
+moved all four to 35. Rev034 is one facet cut: it replaces `SettlementFacet`, `WorkerFacet`,
 `EvaluatorFacet`, `CampaignFacet` and `RegistryFacet` and adds no selector and no `AppStorage` field.
 
 ## Motivation

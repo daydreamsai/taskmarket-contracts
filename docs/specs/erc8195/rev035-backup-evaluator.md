@@ -2,9 +2,11 @@
 
 ## Status
 
-Implemented in this change, not yet deployed. Rev035 is one facet cut: it replaces `EvaluatorFacet`
-and adds `BackupEvaluatorFacet`. `AppStorage` gains three fields at its end. The owner's switch reads
-off after the cut, so no task changes behaviour until the owner turns it on.
+Implemented and live on all four chains on 2026-12-15: Base Sepolia (84532), Tempo Moderato (42431),
+Base (8453) and Tempo (4217). Each diamond reads `diamondVersion()` 35. Rev035 is one facet cut: it
+replaces `EvaluatorFacet` and adds `BackupEvaluatorFacet`. `AppStorage` gains three fields at its end.
+The owner's switch (`backupEvaluatorEnabled()`) reads off on every chain, so no task behaves
+differently until the owner turns it on, per chain.
 
 ## Motivation
 
@@ -193,8 +195,8 @@ the setter, and the switch is owner-set storage.
 
 ## Sizes
 
-`EvaluatorFacet` measured 24,536 of 24,576 bytes of runtime code at rev034 (solc via-IR). Rev035 must
-not grow it, so the timeout's settlement moves out:
+`EvaluatorFacet` measured 24,536 of 24,576 bytes of runtime code at rev034 (solc via-IR). Rev035 did
+not grow it, so the timeout's settlement moved out:
 
 - removed from `EvaluatorFacet`: the stake forfeit, the status branch for the delivered single-payee
   modes and the rest, the transfer to `feeRecipient` with its fee accounting, the
@@ -202,8 +204,9 @@ not grow it, so the timeout's settlement moves out:
 - added to `EvaluatorFacet`: one call to the diamond itself, the `assignEvaluator` reverse check, and
   one storage read in the fee's base.
 
-The code removed is larger than the code added. CI's size check on the cut measures it.
-`SettlementFacet` is not touched.
+The code removed is larger than the code added. The size check on the cut measured the solc runtime
+code at 23,233 bytes for `EvaluatorFacet` and 9,524 bytes for `BackupEvaluatorFacet`, both under the
+24,576-byte limit. `SettlementFacet` is not touched.
 
 ## Upgrade
 
