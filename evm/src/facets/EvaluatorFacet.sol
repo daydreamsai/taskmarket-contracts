@@ -12,6 +12,7 @@ import { LibHooksV2 } from "../libraries/LibHooksV2.sol";
 import { LibSettlement } from "../libraries/LibSettlement.sol";
 import { LibPayout } from "../libraries/LibPayout.sol";
 import { LibTerms } from "../libraries/LibTerms.sol";
+import { LibReview } from "../libraries/LibReview.sol";
 import { LibTaskMarket } from "../libraries/LibTaskMarket.sol";
 import { ITMPCore } from "../interfaces/ITMPCore.sol";
 import { ITMPEvaluator } from "../interfaces/ITMPEvaluator.sol";
@@ -126,11 +127,7 @@ contract EvaluatorFacet {
 
         address evaluatorAddr = LibGuards._effectiveSender(s);
         ITMPCore.Task storage task = s.tasks[taskId];
-        ITMPCore.TaskEvaluatorConfig storage evalCfg = s.taskEvaluatorConfigs[taskId];
-        if (evaluatorAddr != evalCfg.evaluator) revert ITMPCore.NotEvaluator();
-        // Rev030: ownership can move to the evaluator after it was assigned; an acting party never
-        // judges its own task.
-        if (LibProject.isActingParty(s, taskId, evaluatorAddr)) revert ITMPCore.EvaluatorCannotBeRequester();
+        ITMPCore.TaskEvaluatorConfig storage evalCfg = LibReview.requireEvaluator(s, taskId, evaluatorAddr);
         if (!(task.status == ITMPCore.TaskStatus.Review
                     || ((task.mode == BOUNTY || task.mode == BENCHMARK)
                         && (task.status == ITMPCore.TaskStatus.Open
@@ -140,6 +137,7 @@ contract EvaluatorFacet {
         if (task.status == ITMPCore.TaskStatus.Review && block.timestamp > s.phaseDeadline[taskId]) {
             revert ITMPCore.EvaluationWindowClosed();
         }
+        if (task.status == ITMPCore.TaskStatus.Review) LibReview.requireNoRevisionOpen(s.taskClocks[taskId]);
         // Rev030: a Bounty or Benchmark has the same boundary, at its evaluation deadline.
         if (task.status != ITMPCore.TaskStatus.Review) {
             if (block.timestamp > _submissionsDeadline(task, taskId, s)) revert ITMPCore.EvaluationWindowClosed();

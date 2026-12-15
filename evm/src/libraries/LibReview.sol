@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import { AppStorage } from "./LibAppStorage.sol";
 import { LibTerms } from "./LibTerms.sol";
+import { LibProject } from "./LibProject.sol";
 import { ITMPCore } from "../interfaces/ITMPCore.sol";
 import { TMP_CLAIM, TMP_PITCH, TMP_AUCTION, TMP_BOUNTY, TMP_BENCHMARK } from "../interfaces/ITMPModes.sol";
 
@@ -40,6 +41,23 @@ library LibReview {
     function revisionOpen(ITMPCore.TaskClock storage c) internal view returns (bool) {
         uint256 due = c.revisionDueAt;
         return due != 0 && block.timestamp <= due;
+    }
+
+    /// @notice Rev034: revert RevisionOpen while the worker may still resubmit.
+    function requireNoRevisionOpen(ITMPCore.TaskClock storage c) internal view {
+        if (revisionOpen(c)) revert ITMPCore.RevisionOpen();
+    }
+
+    /// @notice Rev034: revert unless `who` is the task's evaluator of record and not an acting party.
+    function requireEvaluator(AppStorage storage s, bytes32 taskId, address who)
+        internal
+        view
+        returns (ITMPCore.TaskEvaluatorConfig storage cfg)
+    {
+        cfg = s.taskEvaluatorConfigs[taskId];
+        if (who != cfg.evaluator) revert ITMPCore.NotEvaluator();
+        // Rev030: ownership can move to the evaluator after it was assigned.
+        if (LibProject.isActingParty(s, taskId, who)) revert ITMPCore.EvaluatorCannotBeRequester();
     }
 
     /// @notice Read the task's terms and return the end of its current review window.

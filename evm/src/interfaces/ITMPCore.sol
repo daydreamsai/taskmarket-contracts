@@ -204,6 +204,7 @@ interface ITMPCore is IERC165 {
     error DecisionWindowLapsed();
     error DecisionWindowNotLapsed();
     error RevisionsExhausted();
+    error RevisionOpen();
     error TooManyWinners();
     /// @notice Rev030: setMaxSubmissionWinners outside 1..MAX_SUBMISSION_WINNERS.
     error InvalidMaxSubmissionWinners();

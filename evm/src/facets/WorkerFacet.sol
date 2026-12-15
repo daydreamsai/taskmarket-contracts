@@ -212,11 +212,16 @@ contract WorkerFacet {
             s.taskSubmissionHashes[taskId][worker].push(deliverable);
             s.taskSubmissionHashExists[taskId][worker][deliverable] = true;
         } else if (task.mode == TMP_CLAIM) {
-            if (task.status != ITMPCore.TaskStatus.Claimed) revert ITMPCore.TaskNotClaimed();
+            if (task.status != ITMPCore.TaskStatus.Claimed && !_evaluatorRevision(taskId, task, s)) {
+                revert ITMPCore.TaskNotClaimed();
+            }
             if (worker != task.worker) revert ITMPCore.WorkerMismatch();
             _recordDelivery(taskId, task, deliverable, s);
         } else if (task.mode == TMP_PITCH || task.mode == TMP_AUCTION) {
-            if (task.status != ITMPCore.TaskStatus.WorkerSelected && task.status != ITMPCore.TaskStatus.Claimed) {
+            if (
+                task.status != ITMPCore.TaskStatus.WorkerSelected && task.status != ITMPCore.TaskStatus.Claimed
+                    && !_evaluatorRevision(taskId, task, s)
+            ) {
                 revert ITMPCore.WorkerNotSelected();
             }
             if (worker != task.worker) revert ITMPCore.WorkerMismatch();
@@ -232,6 +237,7 @@ contract WorkerFacet {
                 && (task.mode == TMP_CLAIM || task.mode == TMP_PITCH || task.mode == TMP_AUCTION)
         ) {
             task.status = ITMPCore.TaskStatus.Review;
+            s.taskClocks[taskId].revisionDueAt = 0;
             // Rev031: a project task's evaluation deadline is held to the project's latest expiry, so
             // a delivery the clamp would leave short of the whole window reverts: a short window
             // would let evaluatorTimeout take the evaluator's stake through no fault of its own.
@@ -248,6 +254,17 @@ contract WorkerFacet {
         emit ITMPCore.TaskSubmitted(taskId, worker, deliverable);
         LibHooks._observe(s, taskId, LibHooksV2.A_SUBMIT_WORK, true);
         LibGuards._nonReentrantAfter(s);
+    }
+
+    /// @dev Rev034: an evaluated task in Review takes the worker's resubmission while the
+    ///      evaluator's revision request is open.
+    function _evaluatorRevision(bytes32 taskId, ITMPCore.Task storage task, AppStorage storage s)
+        private
+        view
+        returns (bool)
+    {
+        return task.status == ITMPCore.TaskStatus.Review && s.taskEvaluatorConfigs[taskId].evaluator != address(0)
+            && LibReview.revisionOpen(s.taskClocks[taskId]);
     }
 
     /// @dev A single-payee task without an evaluator opens its review window at delivery; a

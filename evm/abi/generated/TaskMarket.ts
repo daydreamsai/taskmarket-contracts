@@ -3649,6 +3649,11 @@ export const TaskMarketABI = [
   },
   {
     "type": "error",
+    "name": "RevisionOpen",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "WrongStatusForEvaluation",
     "inputs": []
   },

@@ -2,8 +2,9 @@
 
 ## Status
 
-Proposed, not implemented. Rev034 is one facet cut: it replaces `SettlementFacet`, `WorkerFacet`,
-`EvaluatorFacet` and `CampaignFacet` and adds no selector and no `AppStorage` field.
+Implemented in this change, not yet deployed. Rev034 is one facet cut: it replaces
+`SettlementFacet`, `WorkerFacet`, `EvaluatorFacet`, `CampaignFacet` and `RegistryFacet` and adds no
+selector and no `AppStorage` field.
 
 ## Motivation
 
@@ -81,8 +82,8 @@ resubmission comes before `revisionDueAt`. The project-end check therefore canno
 
 In any other case `submitWork` on a task in `Review` still reverts as today: `TaskNotClaimed` for
 Claim and `WorkerNotSelected` for Pitch or Auction. That covers a task with no revision open and a
-revision that has lapsed. A second resubmission while one revision is open is refused too: the
-first one clears `revisionDueAt`, so `_recordDelivery` reverts `DeliverableAlreadySet`.
+revision that has lapsed. A second resubmission is refused the same way: the first one clears
+`revisionDueAt`, so no revision is open.
 
 ### 3. `evaluate` waits for the resubmission or the lapse
 
@@ -116,13 +117,21 @@ The cut carries the `CampaignFacet` change merged after rev033. The settler-room
 once the cap is used up, so it has no always-false branch. Behaviour is unchanged. The rev033 tests
 and `test_CloseGuard_ResettingAnExhaustedCapIsNotAWeakening` cover it.
 
+### 5. `reviewDeadline` reads zero on a task with an evaluator
+
+`RegistryFacet.reviewDeadline(taskId)` returns 0 while the task has an evaluator. Without this, a
+lapsed evaluator revision would make it return `revisionDueAt + reviewWindow`, the requester path's
+deadline, which means nothing on an evaluated task. Before rev034 it read 0 there, since
+`deliveredAt` is never set on an evaluated task. After `evaluatorTimeout` clears the evaluator it
+reads the requester's review window as today.
+
 ## What is cut
 
-| Component                                                           | Rev034                                       |
-| ------------------------------------------------------------------- | -------------------------------------------- |
-| `SettlementFacet`, `WorkerFacet`, `EvaluatorFacet`, `CampaignFacet` | Replaced, each with its current selector set |
-| Other facets                                                        | Unchanged                                    |
-| Hooks and vaults                                                    | Unchanged                                    |
+| Component                                                                            | Rev034                                       |
+| ------------------------------------------------------------------------------------ | -------------------------------------------- |
+| `SettlementFacet`, `WorkerFacet`, `EvaluatorFacet`, `CampaignFacet`, `RegistryFacet` | Replaced, each with its current selector set |
+| Other facets                                                                         | Unchanged                                    |
+| Hooks and vaults                                                                     | Unchanged                                    |
 
 ## Storage and layout
 
@@ -162,7 +171,7 @@ Replace of its one selector), and this section records the move.
 On every chain, `make upgrade <chain> rev034` runs `Rev034Upgrade`. On a diamond at rev033 it:
 
 1. pauses the diamond;
-2. Replaces the four facets' selectors with the new facets;
+2. Replaces the five facets' selectors with the new facets;
 3. sets `diamondVersion` to 34;
 4. unpauses.
 
@@ -192,9 +201,10 @@ Otherwise fix forward.
     - a second resubmission;
     - a resubmission after the lapse;
     - a resubmission by anyone but the worker.
-  - **Refunds.** `refundExpired` reverts `DeliveryPending` past the original expiry while a revision is
-    open, after it lapses, and after the resubmission. The test is
-    `test_RefundExpired_BlockedDuringAndAfterEvaluatorRevision`.
+  - **Refunds.** `refundExpired` cannot refund past the original expiry while a revision is open
+    (the request extended the expiry, so it reverts `TaskNotYetExpired`), and reverts
+    `DeliveryPending` past the extended expiry after the lapse and after the resubmission. The test
+    is `test_RefundExpired_BlockedDuringAndAfterEvaluatorRevision`.
   - **Evaluate.** `evaluate` is refused while the revision is open. It accepts and rejects the
     resubmission, and it judges the superseded delivery after a lapse.
   - **Timeout.** `evaluatorTimeout` is refused until `revisionDueAt + evaluationWindow` and fires
@@ -204,7 +214,7 @@ Otherwise fix forward.
   - **Shared count.** After a timeout the requester's own request reads the shared count. The escrow
     balance equals `totalLiabilities` throughout.
 - `evm/test/Rev034Upgrade.t.sol` checks the upgrade:
-  - the cut replaces the four facets and keeps every other route;
+  - the cut replaces the five facets and keeps every other route;
   - it refuses a diamond not at rev033;
   - it refuses a paused diamond unless the override is set;
   - a rerun sends no cut;
@@ -222,15 +232,16 @@ Otherwise fix forward.
 
 ## Affected files
 
-| File (under `packages/contracts/`)                                              | Change                                          |
-| ------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `evm/src/facets/SettlementFacet.sol`                                            | Evaluator branch of `requestRevision` (1)       |
-| `evm/src/facets/WorkerFacet.sol`                                                | Resubmission in `Review` (2)                    |
-| `evm/src/facets/EvaluatorFacet.sol`                                             | `evaluate` refuses while a revision is open (3) |
-| `evm/src/facets/CampaignFacet.sol`                                              | The pending settler-room change (4)             |
-| `evm/src/libraries/LibReview.sol`                                               | Shared helpers, if the size check needs them    |
-| `evm/src/interfaces/ITMPCore.sol`                                               | `RevisionOpen`                                  |
-| `evm/src/libraries/LibRevision.sol`                                             | `CURRENT_REVISION` 34                           |
-| `evm/script/upgrades/Rev034Upgrade.s.sol`                                       | New                                             |
-| `evm/abi/TaskMarket.json`, `evm/abi/generated/TaskMarket.ts`                    | `RevisionOpen`                                  |
-| `evm/test/Rev034*.t.sol`, `evm/test/DiamondSelectorParity.t.sol`, review suites | Tests                                           |
+| File (under `packages/contracts/`)                                              | Change                                            |
+| ------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `evm/src/facets/SettlementFacet.sol`                                            | Evaluator branch of `requestRevision` (1)         |
+| `evm/src/facets/WorkerFacet.sol`                                                | Resubmission in `Review` (2)                      |
+| `evm/src/facets/EvaluatorFacet.sol`                                             | `evaluate` refuses while a revision is open (3)   |
+| `evm/src/facets/CampaignFacet.sol`                                              | The pending settler-room change (4)               |
+| `evm/src/facets/RegistryFacet.sol`                                              | `reviewDeadline` reads zero with an evaluator (5) |
+| `evm/src/libraries/LibReview.sol`                                               | Shared helpers, if the size check needs them      |
+| `evm/src/interfaces/ITMPCore.sol`                                               | `RevisionOpen`                                    |
+| `evm/src/libraries/LibRevision.sol`                                             | `CURRENT_REVISION` 34                             |
+| `evm/script/upgrades/Rev034Upgrade.s.sol`                                       | New                                               |
+| `evm/abi/TaskMarket.json`, `evm/abi/generated/TaskMarket.ts`                    | `RevisionOpen`                                    |
+| `evm/test/Rev034*.t.sol`, `evm/test/DiamondSelectorParity.t.sol`, review suites | Tests                                             |

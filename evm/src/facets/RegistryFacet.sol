@@ -268,6 +268,8 @@ contract RegistryFacet {
     ///         revision is open, the deadline the superseded delivery gets if none is resubmitted.
     function reviewDeadline(bytes32 taskId) external view returns (uint256) {
         AppStorage storage s = LibAppStorage.appStorage();
+        // Rev034: a task with an evaluator has no requester review window, even after a lapsed revision.
+        if (s.taskEvaluatorConfigs[taskId].evaluator != address(0)) return 0;
         ITMPCore.TaskClock storage clock = s.taskClocks[taskId];
         uint256 start = clock.deliveredAt != 0 ? clock.deliveredAt : clock.revisionDueAt;
         if (start == 0) return 0;

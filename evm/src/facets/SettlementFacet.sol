@@ -525,22 +525,46 @@ contract SettlementFacet {
         LibGuards._requireNotPaused(s);
         LibGuards._nonReentrantBefore(s);
 
-        ITMPCore.Task storage task = _requireRequesterReview(taskId, s);
-        (ITMPCore.TaskTerms storage t, uint256 deadline) = LibReview.requireUnderReview(s, taskId);
-        if (block.timestamp > deadline) revert ITMPCore.ReviewWindowClosed();
-        uint8 maxRevisions = t.maxRevisions == 0 ? LibTerms.DEFAULT_MAX_REVISIONS : t.maxRevisions - 1;
+        ITMPCore.Task storage task = s.tasks[taskId];
+        ITMPCore.TaskTerms storage t;
         ITMPCore.TaskClock storage clock = s.taskClocks[taskId];
+        address evaluator = s.taskEvaluatorConfigs[taskId].evaluator;
+        bool evaluated = evaluator != address(0) && (task.mode == CLAIM || task.mode == PITCH || task.mode == AUCTION);
+        if (evaluated) {
+            address caller = LibGuards._effectiveSender(s);
+            // Rev034: the evaluator of record decides; the requester keeps UseEvaluate.
+            if (caller != evaluator && LibProject.isActingParty(s, taskId, caller)) revert ITMPCore.UseEvaluate();
+            LibReview.requireEvaluator(s, taskId, caller);
+            if (task.status != ITMPCore.TaskStatus.Review || task.deliverable == bytes32(0)) {
+                revert ITMPCore.WrongStatusForEvaluation();
+            }
+            if (block.timestamp > s.phaseDeadline[taskId]) revert ITMPCore.EvaluationWindowClosed();
+            LibReview.requireNoRevisionOpen(clock);
+            t = LibTerms.terms(s, taskId);
+        } else {
+            _requireRequesterReview(taskId, s);
+            uint256 deadline;
+            (t, deadline) = LibReview.requireUnderReview(s, taskId);
+            if (block.timestamp > deadline) revert ITMPCore.ReviewWindowClosed();
+        }
+        uint8 maxRevisions = t.maxRevisions == 0 ? LibTerms.DEFAULT_MAX_REVISIONS : t.maxRevisions - 1;
         if (clock.revisionsUsed >= maxRevisions) revert ITMPCore.RevisionsExhausted();
 
         uint256 due = block.timestamp + LibReview.reviewWindow(t);
+        // Rev034: on an evaluated task the evaluator gets a whole window after the revision ends.
+        uint256 end = evaluated ? due + s.taskEvaluatorConfigs[taskId].evaluationWindow : due;
         clock.deliveredAt = 0;
         clock.revisionDueAt = uint64(due);
         uint8 used = clock.revisionsUsed + 1;
         clock.revisionsUsed = used;
-        LibProject.extendExpiry(s, taskId, due);
+        LibProject.extendExpiry(s, taskId, end);
         // Rev028: a project task's expiry is held to the project's end, so a revision the worker
         // could not deliver before the task expires is refused rather than requested.
         if (task.expiryTime < due) revert ITMPCore.RevisionsExhausted();
+        if (evaluated) {
+            if (LibProject.boundDeadline(s, taskId, end) < end) revert ITMPCore.ReviewWindowShortened();
+            s.phaseDeadline[taskId] = end;
+        }
 
         emit ITMPCore.RevisionRequested(taskId, task.worker, used);
         LibGuards._nonReentrantAfter(s);

@@ -31,6 +31,7 @@ import { Rev030Upgrade } from "../script/upgrades/Rev030Upgrade.s.sol";
 import { Rev031Upgrade } from "../script/upgrades/Rev031Upgrade.s.sol";
 import { Rev032Upgrade } from "../script/upgrades/Rev032Upgrade.s.sol";
 import { Rev033Upgrade } from "../script/upgrades/Rev033Upgrade.s.sol";
+import { Rev034Upgrade } from "../script/upgrades/Rev034Upgrade.s.sol";
 import { DiamondTestHelper } from "./helpers/DiamondTestHelper.sol";
 import { ITMPDiamond } from "../src/interfaces/ITMPDiamond.sol";
 
@@ -243,6 +244,7 @@ contract DiamondSelectorParityTest is Test, DiamondTestHelper {
         new Rev031Upgrade().run();
         new Rev032Upgrade().run();
         new Rev033Upgrade().run();
+        new Rev034Upgrade().run();
     }
 
     /// @dev The one reconstruction _runFullSequence documents: unroute the rev018 evaluator-aware
