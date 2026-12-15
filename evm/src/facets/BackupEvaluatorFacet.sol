@@ -184,7 +184,7 @@ contract BackupEvaluatorFacet is ITMPBackupEvaluator {
         bool contest = mode == TMP_BOUNTY || mode == TMP_BENCHMARK;
         // A contest's evaluation deadline runs from decisionStartAt, which evaluatorTimeout set to now.
         uint256 deadline = block.timestamp + evalCfg.evaluationWindow;
-        uint8 reason;
+        uint8 reason = 0;
         if (!contest && LibProject.boundDeadline(s, taskId, deadline) < deadline) {
             reason = LibBackupEvaluator.PASSED_OVER_DEADLINE;
         } else if (_works(s, taskId, task, contest, b.backup) || LibProject.isActingParty(s, taskId, b.backup)) {

@@ -142,7 +142,9 @@ contract EvaluatorFacet {
         if (task.status == ITMPCore.TaskStatus.Review) LibReview.requireNoRevisionOpen(s.taskClocks[taskId]);
         // Rev030: a Bounty or Benchmark has the same boundary, at its evaluation deadline.
         if (task.status != ITMPCore.TaskStatus.Review) {
-            if (block.timestamp > LibReview.submissionsDeadline(s, taskId, task)) revert ITMPCore.EvaluationWindowClosed();
+            if (block.timestamp > LibReview.submissionsDeadline(s, taskId, task)) {
+                revert ITMPCore.EvaluationWindowClosed();
+            }
             // Rev031: a contest with no live submission has nothing to judge, and a verdict would
             // close it to submissions and earn the evaluator its fee.
             if (s.taskActiveSubmissionCount[taskId] == 0) revert ITMPCore.NoActiveSubmissions();

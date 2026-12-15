@@ -108,6 +108,8 @@ contract DreamsBurnForwarder is ReentrancyGuard {
 
     /// @notice Earliest time the next flush may run.
     function nextFlushAt() public view returns (uint256) {
+        // Zero is the never-flushed sentinel for this timestamp, not a time comparison.
+        // slither-disable-next-line incorrect-equality
         return lastFlushAt == 0 ? 0 : lastFlushAt + flushInterval;
     }
 
@@ -128,6 +130,8 @@ contract DreamsBurnForwarder is ReentrancyGuard {
         uint256 next = nextFlushAt();
         if (block.timestamp < next) revert FlushTooSoon(next);
         uint256 amount = flushableAmount();
+        // Refuses an empty flush; a donation can only make it non-zero.
+        // slither-disable-next-line incorrect-equality
         if (amount == 0) revert NothingToFlush();
         uint256 fee = _nativeFee(amount);
         if (msg.value < fee) revert InsufficientGasPayment(fee, msg.value);
