@@ -20,6 +20,7 @@ import { FeedbackFacet } from "../src/facets/FeedbackFacet.sol";
 import { HookDispatchFacet } from "../src/facets/HookDispatchFacet.sol";
 import { HooksV2Facet } from "../src/facets/HooksV2Facet.sol";
 import { CampaignFacet } from "../src/facets/CampaignFacet.sol";
+import { BackupEvaluatorFacet } from "../src/facets/BackupEvaluatorFacet.sol";
 import { DeployTarget } from "./lib/DeployTarget.sol";
 import { FacetSelectors } from "./lib/FacetSelectors.sol";
 import { DeployFundingPool } from "./lib/DeployFundingPool.sol";
@@ -163,6 +164,7 @@ contract DiamondDeploy is Script {
         console.log("HookDispatchFacet:  ", cuts[13].facetAddress);
         console.log("HooksV2Facet:       ", cuts[14].facetAddress);
         console.log("CampaignFacet:      ", cuts[15].facetAddress);
+        console.log("BackupEvaluatorFacet:", cuts[16].facetAddress);
         console.log("FundingPool implementation:", poolImpl);
         console.log("FundingPool proxy:         ", pool);
         deployed = address(diamond);
@@ -179,7 +181,7 @@ contract DiamondDeploy is Script {
         address rating,
         address registry
     ) internal returns (IDiamondCut.FacetCut[] memory cuts) {
-        cuts = new IDiamondCut.FacetCut[](16);
+        cuts = new IDiamondCut.FacetCut[](17);
         cuts[0] = IDiamondCut.FacetCut(cut, IDiamondCut.FacetCutAction.Add, FacetSelectors.cutFacetSelectors());
         cuts[1] = IDiamondCut.FacetCut(loupe, IDiamondCut.FacetCutAction.Add, FacetSelectors.loupeFacetSelectors());
         cuts[2] = IDiamondCut.FacetCut(admin, IDiamondCut.FacetCutAction.Add, FacetSelectors.adminFacetSelectors());
@@ -200,6 +202,16 @@ contract DiamondDeploy is Script {
         cuts[13] = _hookDispatchCut();
         cuts[14] = _hooksV2Cut();
         cuts[15] = _campaignCut();
+        cuts[16] = _backupEvaluatorCut();
+    }
+
+    /// @dev rev035: backup evaluators. Its own frame keeps _buildCuts under the stack limit.
+    function _backupEvaluatorCut() internal returns (IDiamondCut.FacetCut memory) {
+        return IDiamondCut.FacetCut(
+            address(new BackupEvaluatorFacet()),
+            IDiamondCut.FacetCutAction.Add,
+            FacetSelectors.backupEvaluatorFacetSelectors()
+        );
     }
 
     /// @dev rev032: campaign mode. Its own frame keeps _buildCuts under the stack limit.

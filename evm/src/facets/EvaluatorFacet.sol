@@ -14,16 +14,17 @@ import { LibPayout } from "../libraries/LibPayout.sol";
 import { LibTerms } from "../libraries/LibTerms.sol";
 import { LibReview } from "../libraries/LibReview.sol";
 import { LibTaskMarket } from "../libraries/LibTaskMarket.sol";
+import { LibBackupEvaluator } from "../libraries/LibBackupEvaluator.sol";
 import { ITMPCore } from "../interfaces/ITMPCore.sol";
 import { ITMPEvaluator } from "../interfaces/ITMPEvaluator.sol";
-import { TMP_BOUNTY, TMP_BENCHMARK, TMP_CLAIM, TMP_PITCH, TMP_AUCTION } from "../interfaces/ITMPModes.sol";
+import { ITMPBackupEvaluator } from "../interfaces/ITMPBackupEvaluator.sol";
+import { TMP_BOUNTY, TMP_BENCHMARK, TMP_CLAIM, TMP_AUCTION } from "../interfaces/ITMPModes.sol";
 
 /// @title EvaluatorFacet — ERC-8195 evaluator flow: assign, evaluate, appeal, finalize, dispute
 contract EvaluatorFacet {
     bytes4 private constant BOUNTY = TMP_BOUNTY;
     bytes4 private constant BENCHMARK = TMP_BENCHMARK;
     bytes4 private constant CLAIM = TMP_CLAIM;
-    bytes4 private constant PITCH = TMP_PITCH;
     bytes4 private constant AUCTION = TMP_AUCTION;
 
     /// @notice Assign an evaluator to an open task that was created without one.
@@ -97,6 +98,7 @@ contract EvaluatorFacet {
             s
         );
         if (drawn) s.projectPrepaid = 0;
+        if (evaluator == s.backupEvaluators[taskId].backup) revert ITMPBackupEvaluator.BackupEvaluatorIsEvaluator();
 
         LibEscrow.book(s, taskId, requester, ITMPEscrow.Component.EvaluatorStake, false);
         LibHooks._observe(s, taskId, LibHooksV2.A_ASSIGN_EVALUATOR, true);
@@ -140,7 +142,7 @@ contract EvaluatorFacet {
         if (task.status == ITMPCore.TaskStatus.Review) LibReview.requireNoRevisionOpen(s.taskClocks[taskId]);
         // Rev030: a Bounty or Benchmark has the same boundary, at its evaluation deadline.
         if (task.status != ITMPCore.TaskStatus.Review) {
-            if (block.timestamp > _submissionsDeadline(task, taskId, s)) revert ITMPCore.EvaluationWindowClosed();
+            if (block.timestamp > LibReview.submissionsDeadline(s, taskId, task)) revert ITMPCore.EvaluationWindowClosed();
             // Rev031: a contest with no live submission has nothing to judge, and a verdict would
             // close it to submissions and earn the evaluator its fee.
             if (s.taskActiveSubmissionCount[taskId] == 0) revert ITMPCore.NoActiveSubmissions();
@@ -268,7 +270,7 @@ contract EvaluatorFacet {
     ///      re-claimable with no escrow left behind it.
     function _finalizeReject(bytes32 taskId, ITMPCore.Task storage task, AppStorage storage s) private {
         ITMPCore.TaskEvaluatorConfig storage evalCfg = s.taskEvaluatorConfigs[taskId];
-        uint256 refund = task.reward - LibTaskMarket._evaluatorFee(task, evalCfg.evaluatorFeeBps);
+        uint256 refund = task.reward - LibTaskMarket._evaluatorFee(s, taskId);
         address claimant = task.worker;
         task.status = ITMPCore.TaskStatus.Cancelled;
         task.worker = address(0);
@@ -388,71 +390,10 @@ contract EvaluatorFacet {
         LibGuards._requireNotPaused(s);
         LibGuards._requireNoRelayedPayment(s);
         LibGuards._nonReentrantBefore(s);
-        LibHooksV2.snap(taskId, uint8(s.tasks[taskId].status));
-        uint256 balanceBefore = LibEscrow.balance(s);
-
-        // Permissionless: once the evaluation window has passed anyone, including the worker, may
-        // time out the evaluator, so a requester cannot leave a delivered task stuck in Review.
-        ITMPCore.Task storage task = s.tasks[taskId];
-        ITMPCore.TaskEvaluatorConfig storage evalCfg = s.taskEvaluatorConfigs[taskId];
-        address timedOutEvaluator = evalCfg.evaluator;
-        bytes4 mode = task.mode;
-        bool submissions = (mode == BOUNTY || mode == BENCHMARK)
-            && (task.status == ITMPCore.TaskStatus.Open || task.status == ITMPCore.TaskStatus.PendingApproval);
-        if (submissions) {
-            if (timedOutEvaluator == address(0)) revert ITMPCore.NotInReviewState();
-            if (s.taskActiveSubmissionCount[taskId] == 0) revert ITMPCore.NoActiveSubmissions();
-            if (block.timestamp <= _submissionsDeadline(task, taskId, s)) {
-                revert ITMPCore.EvaluationWindowNotExpired();
-            }
-            // The requester's decision window runs from the timeout: decisionLapsed reads
-            // max(expiryTime, decisionStartAt), and the timeout is after expiryTime.
-            s.taskClocks[taskId].decisionStartAt = uint64(block.timestamp);
-        } else {
-            if (task.status != ITMPCore.TaskStatus.Review) revert ITMPCore.NotInReviewState();
-            if (block.timestamp <= s.phaseDeadline[taskId]) revert ITMPCore.EvaluationWindowNotExpired();
-        }
-
-        uint256 forfeited = evalCfg.evaluatorStake;
-        evalCfg.evaluatorStake = 0;
-        evalCfg.evaluator = address(0);
-        if ((mode == CLAIM || mode == PITCH || mode == AUCTION) && task.deliverable != bytes32(0)) {
-            // A delivered single-payee task goes back under the requester's review window from now,
-            // so the requester cannot time out the evaluator and refund at expiry over the work.
-            task.status = mode == PITCH ? ITMPCore.TaskStatus.WorkerSelected : ITMPCore.TaskStatus.Claimed;
-            ITMPCore.TaskClock storage clock = s.taskClocks[taskId];
-            clock.deliveredAt = uint64(block.timestamp);
-            clock.revisionDueAt = 0;
-        } else {
-            task.status = ITMPCore.TaskStatus.PendingApproval;
-        }
-
-        if (forfeited > 0) {
-            s.totalFeesCollected += forfeited;
-            _send(s, s.feeRecipient, forfeited, ITMPCore.ForfeitTransferFailed.selector);
-        }
-
-        emit ITMPEvaluator.EvaluatorTimedOut(taskId, timedOutEvaluator, forfeited);
-        LibEscrow.release(s, taskId, balanceBefore);
-        // Rev028: the evaluator's forfeited stake joins the task's running forfeited total.
-        LibSettlement.add(taskId, LibSettlement.FORFEITED, forfeited);
-        LibHooks._onEvaluatorForfeit(s, taskId, timedOutEvaluator);
+        // Rev035: the checks, the forfeit and the backup's promotion or the return to the
+        // requester, the escrow release and the forfeit hooks, under this call's lock.
+        LibBackupEvaluator.settleTimeout(taskId);
         LibGuards._nonReentrantAfter(s);
-    }
-
-    /// @dev Rev030: the evaluator's deadline on a Bounty or Benchmark, which settles through
-    ///      submissions and never enters Review: `max(expiryTime, decisionStartAt) +
-    ///      evaluationWindow`, the start LibReview.decisionLapsed uses for a task without an
-    ///      evaluator. decisionStartAt is zero here unless the task was normalized at the rev025 cut.
-    function _submissionsDeadline(ITMPCore.Task storage task, bytes32 taskId, AppStorage storage s)
-        private
-        view
-        returns (uint256)
-    {
-        uint256 start = task.expiryTime;
-        uint256 seeded = s.taskClocks[taskId].decisionStartAt;
-        if (seeded > start) start = seeded;
-        return start + s.taskEvaluatorConfigs[taskId].evaluationWindow;
     }
 
     /// @dev Called by evaluate() and resolveDispute() before their awards are stored. The verdict is
@@ -477,14 +418,15 @@ contract EvaluatorFacet {
 
     /// @dev The most a verdict may award: the task's reward less the evaluator fee. For an auction
     ///      the base is the accepted price (stakeAmount), not the price cap held in task.reward,
-    ///      matching the base _evaluatorFee uses.
+    ///      matching the base _evaluatorFee uses. Rev035: after a backup's promotion the base holds
+    ///      the forfeited stake, which the verdict may award in full.
     function _awardBudget(ITMPCore.Task storage task, bytes32 taskId, AppStorage storage s)
         private
         view
         returns (uint256)
     {
         uint256 base = task.mode == AUCTION ? task.stakeAmount : task.reward;
-        return base - LibTaskMarket._evaluatorFee(task, s.taskEvaluatorConfigs[taskId].evaluatorFeeBps);
+        return base - LibTaskMarket._evaluatorFee(s, taskId);
     }
 
     // Complexity is inherent: iterates N winners applying per-winner fee, transfer, hook, and event; handles excess refund.
@@ -590,7 +532,7 @@ contract EvaluatorFacet {
         private
     {
         ITMPCore.TaskEvaluatorConfig storage evalCfg = s.taskEvaluatorConfigs[taskId];
-        uint256 evalFee = LibTaskMarket._evaluatorFee(task, evalCfg.evaluatorFeeBps);
+        uint256 evalFee = LibTaskMarket._evaluatorFee(s, taskId);
         if (evalFee == 0) return;
         if (toEvaluator) {
             _send(s, evalCfg.evaluator, evalFee, ITMPCore.EvaluatorPaymentFailed.selector);

@@ -142,10 +142,12 @@ library LibTaskMarket {
     ///         auction escrows its price cap in task.reward and settles at the accepted price,
     ///         which selectLowestBidder and acceptAuction record in task.stakeAmount. evaluate()
     ///         charges this and every later settlement deducts the same amount, so the base must
-    ///         be computed in one place.
-    function _evaluatorFee(ITMPCore.Task storage task, uint16 feeBps) internal view returns (uint256) {
+    ///         be computed in one place. Rev035: a timed-out evaluator's stake that a backup's
+    ///         promotion moved into the base (backupForfeits) is the workers', so no fee is taken on it.
+    function _evaluatorFee(AppStorage storage s, bytes32 taskId) internal view returns (uint256) {
+        ITMPCore.Task storage task = s.tasks[taskId];
         uint256 base = task.mode == TMP_AUCTION ? task.stakeAmount : task.reward;
-        return (base * feeBps) / 10000;
+        return ((base - s.backupForfeits[taskId]) * s.taskEvaluatorConfigs[taskId].evaluatorFeeBps) / 10000;
     }
 
     /// @notice The effective minimum appeal window: the admin-configured value, or the compiled

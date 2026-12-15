@@ -21,6 +21,7 @@ import { ProjectFacet } from "../../src/facets/ProjectFacet.sol";
 import { HookDispatchFacet } from "../../src/facets/HookDispatchFacet.sol";
 import { HooksV2Facet } from "../../src/facets/HooksV2Facet.sol";
 import { CampaignFacet } from "../../src/facets/CampaignFacet.sol";
+import { BackupEvaluatorFacet } from "../../src/facets/BackupEvaluatorFacet.sol";
 import { FundingPool } from "../../src/FundingPool.sol";
 import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import { ITMPProject } from "../../src/interfaces/ITMPProject.sol";
@@ -61,7 +62,7 @@ abstract contract DiamondTestHelper is Test {
     /// @dev Deploys every facet and returns the full Add cut. Separate from deployDiamond so the
     ///      ten facet cuts do not share one stack frame with the deploy.
     function _facetCuts() internal returns (IDiamondCut.FacetCut[] memory cuts) {
-        cuts = new IDiamondCut.FacetCut[](16);
+        cuts = new IDiamondCut.FacetCut[](17);
         cuts[0] = IDiamondCut.FacetCut(
             address(new DiamondCutFacet()), IDiamondCut.FacetCutAction.Add, FacetSelectors.cutFacetSelectors()
         );
@@ -111,6 +112,11 @@ abstract contract DiamondTestHelper is Test {
         );
         cuts[15] = IDiamondCut.FacetCut(
             address(new CampaignFacet()), IDiamondCut.FacetCutAction.Add, FacetSelectors.campaignFacetSelectors()
+        );
+        cuts[16] = IDiamondCut.FacetCut(
+            address(new BackupEvaluatorFacet()),
+            IDiamondCut.FacetCutAction.Add,
+            FacetSelectors.backupEvaluatorFacetSelectors()
         );
     }
 

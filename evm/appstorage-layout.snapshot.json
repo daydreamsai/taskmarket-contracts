@@ -233,6 +233,13 @@
       "key": "t_bytes32",
       "value": "t_mapping(t_uint8,t_uint64)"
     },
+    "t_mapping(t_bytes32,t_struct(BackupEvaluator)_storage)": {
+      "label": "mapping(bytes32 => struct ITMPBackupEvaluator.BackupEvaluator)",
+      "encoding": "mapping",
+      "numberOfBytes": "32",
+      "key": "t_bytes32",
+      "value": "t_struct(BackupEvaluator)_storage"
+    },
     "t_mapping(t_bytes32,t_struct(Campaign)_storage)": {
       "label": "mapping(bytes32 => struct ITMPCampaign.Campaign)",
       "encoding": "mapping",
@@ -388,7 +395,7 @@
     "t_struct(AppStorage)_storage": {
       "label": "struct AppStorage",
       "encoding": "inplace",
-      "numberOfBytes": "2336",
+      "numberOfBytes": "2432",
       "members": [
         {
           "label": "usdcToken",
@@ -839,6 +846,24 @@
           "slot": "72",
           "offset": 0,
           "type": "t_uint256"
+        },
+        {
+          "label": "backupEvaluators",
+          "slot": "73",
+          "offset": 0,
+          "type": "t_mapping(t_bytes32,t_struct(BackupEvaluator)_storage)"
+        },
+        {
+          "label": "backupForfeits",
+          "slot": "74",
+          "offset": 0,
+          "type": "t_mapping(t_bytes32,t_uint256)"
+        },
+        {
+          "label": "backupEvaluatorEnabled",
+          "slot": "75",
+          "offset": 0,
+          "type": "t_bool"
         }
       ]
     },
@@ -912,6 +937,25 @@
           "label": "rank",
           "slot": "2",
           "offset": 0,
+          "type": "t_uint16"
+        }
+      ]
+    },
+    "t_struct(BackupEvaluator)_storage": {
+      "label": "struct ITMPBackupEvaluator.BackupEvaluator",
+      "encoding": "inplace",
+      "numberOfBytes": "32",
+      "members": [
+        {
+          "label": "backup",
+          "slot": "0",
+          "offset": 0,
+          "type": "t_address"
+        },
+        {
+          "label": "feeBps",
+          "slot": "0",
+          "offset": 20,
           "type": "t_uint16"
         }
       ]

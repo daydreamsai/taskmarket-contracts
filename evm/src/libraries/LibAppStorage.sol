@@ -8,6 +8,7 @@ import { ITMPEscrow } from "../interfaces/ITMPEscrow.sol";
 import { ITMPProject } from "../interfaces/ITMPProject.sol";
 import { ITMPHookV2 } from "../interfaces/ITMPHookV2.sol";
 import { ITMPCampaign } from "../interfaces/ITMPCampaign.sol";
+import { ITMPBackupEvaluator } from "../interfaces/ITMPBackupEvaluator.sol";
 
 /// @notice Unified application storage for all TaskMarket Diamond facets.
 ///         Stored at a fixed keccak256 slot; new fields must only be appended.
@@ -186,6 +187,14 @@ struct AppStorage {
     // LibCampaign.MIN_UNIT_PRICE_FLOOR. Zero means "never set" and reads as
     // LibCampaign.DEFAULT_MIN_UNIT_PRICE. Appended at the end per the storage-layout rule.
     uint256 campaignMinUnitPrice;
+    // Rev035: backup evaluators, kept by BackupEvaluatorFacet. backupEvaluators holds each task's
+    // backup and its fee, cleared when a timeout promotes it or passes it over. backupForfeits is the
+    // timed-out evaluator's stake a promotion moved into the task's reward (and an auction's accepted
+    // price), which the evaluator fee's base leaves out. backupEvaluatorEnabled is the owner's switch,
+    // off on a diamond upgraded into rev035. Appended at the end per the storage-layout rule.
+    mapping(bytes32 => ITMPBackupEvaluator.BackupEvaluator) backupEvaluators;
+    mapping(bytes32 => uint256) backupForfeits;
+    bool backupEvaluatorEnabled;
 }
 
 library LibAppStorage {

@@ -3249,31 +3249,6 @@
   },
   {
     "type": "event",
-    "name": "EvaluatorTimedOut",
-    "inputs": [
-      {
-        "name": "taskId",
-        "type": "bytes32",
-        "indexed": true,
-        "internalType": "bytes32"
-      },
-      {
-        "name": "evaluator",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "forfeitedStake",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
     "name": "GrantCommitted",
     "inputs": [
       {
@@ -3482,17 +3457,17 @@
   },
   {
     "type": "error",
+    "name": "BackupEvaluatorIsEvaluator",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "DisputeResolutionMustAwardWorkers",
     "inputs": []
   },
   {
     "type": "error",
     "name": "EvaluationWindowClosed",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "EvaluationWindowNotExpired",
     "inputs": []
   },
   {
@@ -3596,11 +3571,6 @@
   {
     "type": "error",
     "name": "NotInDisputedState",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "NotInReviewState",
     "inputs": []
   },
   {
@@ -5173,6 +5143,31 @@
       },
       {
         "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "EvaluatorTimedOut",
+    "inputs": [
+      {
+        "name": "taskId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "evaluator",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "forfeitedStake",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -9719,6 +9714,226 @@
   {
     "type": "error",
     "name": "UnitPriceTooLow",
+    "inputs": []
+  },
+  {
+    "type": "function",
+    "name": "backupEvaluatorEnabled",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "getBackupEvaluator",
+    "inputs": [
+      {
+        "name": "taskId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "backup",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "feeBps",
+        "type": "uint16",
+        "internalType": "uint16"
+      },
+      {
+        "name": "forfeit",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "setBackupEvaluator",
+    "inputs": [
+      {
+        "name": "taskId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "backup",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "feeBps",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "setBackupEvaluatorEnabled",
+    "inputs": [
+      {
+        "name": "enabled",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "settleEvaluatorTimeout",
+    "inputs": [
+      {
+        "name": "taskId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "event",
+    "name": "BackupEvaluatorEnabledSet",
+    "inputs": [
+      {
+        "name": "enabled",
+        "type": "bool",
+        "indexed": false,
+        "internalType": "bool"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "BackupEvaluatorPassedOver",
+    "inputs": [
+      {
+        "name": "taskId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "backup",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "reason",
+        "type": "uint8",
+        "indexed": false,
+        "internalType": "uint8"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "BackupEvaluatorPromoted",
+    "inputs": [
+      {
+        "name": "taskId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "timedOut",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "backup",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "newDeadline",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "BackupEvaluatorSet",
+    "inputs": [
+      {
+        "name": "taskId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "backup",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "feeBps",
+        "type": "uint16",
+        "indexed": false,
+        "internalType": "uint16"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "error",
+    "name": "BackupEvaluatorDisabled",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "BackupEvaluatorFeeWithoutBackup",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "BackupEvaluatorIsActingParty",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "BackupEvaluatorIsDisputeResolver",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "BackupEvaluatorNeedsEvaluator",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "EvaluationWindowNotExpired",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotInReviewState",
     "inputs": []
   },
   {

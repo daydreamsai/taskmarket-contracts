@@ -106,6 +106,21 @@ library LibReview {
         return block.timestamp > start + window;
     }
 
+    /// @notice Rev030: the evaluator's deadline on a Bounty or Benchmark, which settles through
+    ///         submissions and never enters Review: `max(expiryTime, decisionStartAt) +
+    ///         evaluationWindow`, the start decisionLapsed uses for a task without an evaluator.
+    ///         decisionStartAt is zero here unless the task was normalized at the rev025 cut.
+    function submissionsDeadline(AppStorage storage s, bytes32 taskId, ITMPCore.Task storage task)
+        internal
+        view
+        returns (uint256)
+    {
+        uint256 start = task.expiryTime;
+        uint256 seeded = s.taskClocks[taskId].decisionStartAt;
+        if (seeded > start) start = seeded;
+        return start + s.taskEvaluatorConfigs[taskId].evaluationWindow;
+    }
+
     /// @notice Revert DecisionWindowLapsed when `decisionLapsed`.
     function requireDecisionOpen(AppStorage storage s, bytes32 taskId, ITMPCore.Task storage task) internal {
         if (decisionLapsed(s, taskId, task)) revert ITMPCore.DecisionWindowLapsed();

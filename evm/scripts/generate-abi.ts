@@ -50,6 +50,8 @@ const DIAMOND_FACETS = [
   "HookDispatchFacet.sol/HookDispatchFacet.json",
   // rev032: campaign mode.
   "CampaignFacet.sol/CampaignFacet.json",
+  // rev035: backup evaluators.
+  "BackupEvaluatorFacet.sol/BackupEvaluatorFacet.json",
 ];
 
 // Standalone contracts deployed at their own addresses. The indexer polls each of

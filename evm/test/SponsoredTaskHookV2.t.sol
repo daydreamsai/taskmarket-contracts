@@ -7,6 +7,7 @@ import { ITMPCore } from "../src/interfaces/ITMPCore.sol";
 import { ITMPDiamond } from "../src/interfaces/ITMPDiamond.sol";
 import { ITMPHookV2 } from "../src/interfaces/ITMPHookV2.sol";
 import { ITMPHooksV2 } from "../src/interfaces/ITMPHooksV2.sol";
+import { ITMPBackupEvaluator } from "../src/interfaces/ITMPBackupEvaluator.sol";
 import { TMP_BOUNTY, TMP_CLAIM } from "../src/interfaces/ITMPModes.sol";
 import { ITMPTerms } from "../src/interfaces/ITMPTerms.sol";
 import { ITMPReservation } from "../src/interfaces/ITMPReservation.sol";
@@ -459,6 +460,105 @@ contract SponsoredTaskHookV2DiamondTest is DiamondTestHelper {
         assertEq(hook.currentTaskTermsHash(taskId), withWorker, "the reservation's worker is committed");
         (,,,,,,,, SponsoredTaskHookV2.HookStatus st) = hook.taskAllocationSettlement(taskId);
         assertEq(uint8(st), uint8(SponsoredTaskHookV2.HookStatus.Reserved), "funded");
+    }
+
+    /// @dev rev035: a backup evaluator could judge the task, so the sponsorship's evaluator freeze
+    ///      refuses one; clearing a backup runs no hook.
+    function test_ActiveSponsorshipRefusesABackupEvaluator() public {
+        address evaluator = address(0xE0);
+        address resolver = address(0xE1);
+        address backup = address(0xE2);
+        vm.prank(owner);
+        ITMPBackupEvaluator(address(market)).setBackupEvaluatorEnabled(true);
+
+        address[] memory hooks = _one(address(hook));
+        ITMPCore.TaskEvaluatorConfig memory ev = ITMPCore.TaskEvaluatorConfig({
+            evaluator: evaluator,
+            evaluatorStake: 0,
+            evaluatorFeeBps: 1000,
+            evaluationWindow: 2 days,
+            appealWindow: 1 days,
+            disputeResolver: resolver
+        });
+        SponsoredTaskTerms.Terms memory t = SponsoredTaskTerms.Terms({
+            reward: REWARD,
+            duration: DURATION,
+            mode: TMP_BOUNTY,
+            pitchDuration: 0,
+            bidDuration: 0,
+            auctionSubtype: bytes4(0),
+            stakeRequired: false,
+            stakeBps: 0,
+            feeBps: 500,
+            evaluator: evaluator,
+            evaluatorStake: 0,
+            evaluatorFeeBps: 1000,
+            evaluationWindow: 2 days,
+            appealWindow: 1 days,
+            disputeResolver: resolver,
+            contentHash: bytes32(0),
+            contentURIHash: keccak256(bytes("")),
+            tagsHash: keccak256(abi.encode(new bytes32[](0))),
+            hooksHash: keccak256(abi.encode(hooks))
+        });
+        SponsoredTaskTerms.SettlementTerms memory settlement;
+        bytes32 termsHash = keccak256(
+            abi.encode(
+                SponsoredTaskTerms.TERMS_HASH_TYPEHASH,
+                keccak256(abi.encode(SponsoredTaskTerms.TASK_TERMS_TYPEHASH, t)),
+                keccak256(abi.encode(SponsoredTaskTerms.SETTLEMENT_TERMS_TYPEHASH, settlement))
+            )
+        );
+        bytes[] memory configs = new bytes[](1);
+        configs[0] = hook.encodeHookData(
+            SponsoredTaskHookV2.FundingRequest({
+                route: 0,
+                vault: address(vault),
+                vaultId: vault.vaultId(),
+                allocationId: bytes32(0),
+                epoch: 1,
+                feeBps: 0,
+                feeRecipient: address(0xFEE1),
+                grossAmount: GROSS,
+                taskTermsHash: termsHash
+            })
+        );
+        bytes32 taskId = abi.decode(
+            forwarder.relay(
+                address(market),
+                requester,
+                REWARD,
+                abi.encodeCall(
+                    market.createTask,
+                    (
+                        taskConfig(REWARD, DURATION, TMP_BOUNTY),
+                        ITMPCore.HookConfig({ contracts: hooks, data: abi.encode(configs) }),
+                        ITMPCore.TaskContent({ contentHash: bytes32(0), contentURI: "", tags: new bytes32[](0) }),
+                        ev,
+                        stakeTerms(false, 0)
+                    )
+                )
+            ),
+            (bytes32)
+        );
+        (,,,,,,,, SponsoredTaskHookV2.HookStatus st) = hook.taskAllocationSettlement(taskId);
+        assertEq(uint8(st), uint8(SponsoredTaskHookV2.HookStatus.Reserved), "sponsorship active");
+
+        vm.expectPartialRevert(ITMPHooksV2.HookRejected.selector);
+        forwarder.relay(
+            address(market),
+            requester,
+            0,
+            abi.encodeCall(ITMPBackupEvaluator.setBackupEvaluator, (taskId, backup, uint16(1000)))
+        );
+        forwarder.relay(
+            address(market),
+            requester,
+            0,
+            abi.encodeCall(ITMPBackupEvaluator.setBackupEvaluator, (taskId, address(0), uint16(0)))
+        );
+        (address stored,,) = ITMPBackupEvaluator(address(market)).getBackupEvaluator(taskId);
+        assertEq(stored, address(0), "no backup the sponsor did not approve");
     }
 
     function _one(address h) internal pure returns (address[] memory a) {

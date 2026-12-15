@@ -17,6 +17,7 @@ import { ProjectFacet } from "../../src/facets/ProjectFacet.sol";
 import { HookDispatchFacet } from "../../src/facets/HookDispatchFacet.sol";
 import { HooksV2Facet } from "../../src/facets/HooksV2Facet.sol";
 import { CampaignFacet } from "../../src/facets/CampaignFacet.sol";
+import { BackupEvaluatorFacet } from "../../src/facets/BackupEvaluatorFacet.sol";
 import { ITMPDiamond } from "../../src/interfaces/ITMPDiamond.sol";
 import { ITMPTerms } from "../../src/interfaces/ITMPTerms.sol";
 import { ITMPReservation } from "../../src/interfaces/ITMPReservation.sol";
@@ -796,6 +797,23 @@ library FacetSelectors {
         s[3] = CampaignFacet.campaignSettlerWeakenedAt.selector;
         s[4] = CampaignFacet.campaignMinUnitPrice.selector;
         s[5] = CampaignFacet.setCampaignMinUnitPrice.selector;
+    }
+
+    /// @dev rev035: the whole BackupEvaluatorFacet. Every selector is new in rev035, and
+    ///      setBackupEvaluator stays first: the upgrade script's resume check tests routing
+    ///      against it.
+    function backupEvaluatorFacetSelectors() internal pure returns (bytes4[] memory s) {
+        s = new bytes4[](5);
+        s[0] = BackupEvaluatorFacet.setBackupEvaluator.selector;
+        s[1] = BackupEvaluatorFacet.getBackupEvaluator.selector;
+        s[2] = BackupEvaluatorFacet.backupEvaluatorEnabled.selector;
+        s[3] = BackupEvaluatorFacet.setBackupEvaluatorEnabled.selector;
+        s[4] = BackupEvaluatorFacet.settleEvaluatorTimeout.selector;
+    }
+
+    /// @dev rev035: every selector rev035 Adds (the whole BackupEvaluatorFacet).
+    function selectorsAddedRev035() internal pure returns (bytes4[] memory s) {
+        s = backupEvaluatorFacetSelectors();
     }
 
     /// @dev rev028: Task Hook V2 views, owner settings, per-action data and the settlement record.
