@@ -189,6 +189,13 @@ if [ -n "$REV" ]; then
     echo "'make upgrade $NETWORK' with no revision argument to apply Rev024 and Rev025 in one run." >&2
     exit 1
   fi
+  # Rev035 changed EvaluatorFacet and the libraries it shares with Rev034's facets, so a Rev034
+  # step built from a tree that holds rev035 code would deploy that code under version 34.
+  if [ "$(printf '%s' "$REV" | tr '[:upper:]' '[:lower:]')" = "rev034" ] && [ -e src/facets/BackupEvaluatorFacet.sol ]; then
+    echo "Refusing to apply rev034 from this tree: it holds rev035 code (src/facets/BackupEvaluatorFacet.sol)," >&2
+    echo "which Rev034Upgrade would deploy under version 34. Apply rev034 from a commit before rev035." >&2
+    exit 1
+  fi
   NAME="$(printf '%s' "${REV:0:1}" | tr '[:lower:]' '[:upper:]')${REV:1}Upgrade"
   case "$NETWORK" in 42431|4217) tempo_check_steps "$NAME" ;; esac
   echo "Applying $NAME directly..."
@@ -218,6 +225,19 @@ for f in $(printf '%s\n' script/upgrades/Rev*Upgrade.s.sol | sort); do
     PENDING+=("$NAME")
   fi
 done
+
+# Refuse, before anything broadcasts, any run that includes Rev034 on a tree holding rev035 code: the
+# Rev034 step would deploy rev035 code under version 34, live between the two steps.
+if [ -e src/facets/BackupEvaluatorFacet.sol ]; then
+  for NAME in ${PENDING[@]+"${PENDING[@]}"}; do
+    if [ "$NAME" = "Rev034Upgrade" ]; then
+      echo "Refusing to run: Rev034Upgrade is pending, but this tree holds rev035 code" >&2
+      echo "(src/facets/BackupEvaluatorFacet.sol), which it would deploy under version 34." >&2
+      echo "Apply rev034 from a commit before rev035 first; nothing was applied." >&2
+      exit 1
+    fi
+  done
+fi
 
 # Refuse, before anything broadcasts, a run whose last step would be Rev024.
 if [ "${#PENDING[@]}" -gt 0 ] && [ "${PENDING[${#PENDING[@]}-1]}" = "Rev024Upgrade" ]; then

@@ -72,6 +72,7 @@ function run({
   env = {},
   network = "84532",
   without,
+  rev035Source = false,
 }) {
   const [suffix, chainId] = NETWORKS[network];
   const dir = mkdtempSync(join(tmpdir(), "upgrade-sh-"));
@@ -80,6 +81,10 @@ function run({
   copyFileSync(UPGRADE_SH, join(dir, "script", "upgrade.sh"));
   for (const step of steps)
     writeFileSync(join(dir, "script", "upgrades", `${step}.s.sol`), "");
+  if (rev035Source) {
+    mkdirSync(join(dir, "src", "facets"), { recursive: true });
+    writeFileSync(join(dir, "src", "facets", "BackupEvaluatorFacet.sol"), "");
+  }
   writeFileSync(join(dir, "bin", "cast"), CAST);
   writeFileSync(join(dir, "bin", "forge"), FORGE);
   chmodSync(join(dir, "bin", "cast"), 0o755);
@@ -138,6 +143,55 @@ test("an explicit rev024 argument is refused without running anything", () => {
     assert.match(r.stderr, /Refusing to apply rev024 on its own/);
     assert.deepEqual(r.ran, []);
   }
+});
+
+const REV034 = ["Rev033Upgrade", "Rev034Upgrade", "Rev035Upgrade"];
+
+test("an explicit rev034 argument on a tree holding rev035 code is refused", () => {
+  for (const arg of ["rev034", "Rev034"]) {
+    const r = run({
+      steps: REV034,
+      version: 33,
+      args: [arg],
+      rev035Source: true,
+    });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /Refusing to apply rev034 from this tree/);
+    assert.deepEqual(r.ran, []);
+  }
+});
+
+test("an explicit rev034 argument on a tree before rev035 runs that step", () => {
+  const r = run({ steps: REV034.slice(0, 2), version: 33, args: ["rev034"] });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.ran, ["Rev034Upgrade"]);
+});
+
+test("a pending run from rev033 on a tree holding rev035 code is refused before broadcasting", () => {
+  const r = run({ steps: REV034, version: 33, rev035Source: true });
+  assert.notEqual(r.status, 0);
+  assert.match(
+    r.stderr,
+    /Rev034Upgrade is pending, but this tree holds rev035 code/,
+  );
+  assert.deepEqual(r.ran, []);
+});
+
+test("a pending run from rev034 on a tree holding rev035 code applies Rev035", () => {
+  const r = run({ steps: REV034, version: 34, rev035Source: true });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.ran, ["Rev035Upgrade"]);
+});
+
+test("an explicit rev035 argument on a tree holding rev035 code runs that step", () => {
+  const r = run({
+    steps: REV034,
+    version: 34,
+    args: ["rev035"],
+    rev035Source: true,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.ran, ["Rev035Upgrade"]);
 });
 
 test("an explicit rev025 argument still runs that step", () => {
