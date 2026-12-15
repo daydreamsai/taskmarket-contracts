@@ -5,8 +5,9 @@
 Implemented and live on all four chains on 2026-12-15: Base Sepolia (84532), Tempo Moderato (42431),
 Base (8453) and Tempo (4217). Each diamond reads `diamondVersion()` 35. Rev035 is one facet cut: it
 replaces `EvaluatorFacet` and adds `BackupEvaluatorFacet`. `AppStorage` gains three fields at its end.
-The owner's switch (`backupEvaluatorEnabled()`) reads off on every chain, so no task behaves
-differently until the owner turns it on, per chain.
+The owner's switch (`backupEvaluatorEnabled()`) was turned on for Base Sepolia (84532) and Tempo
+Moderato (42431) on 2026-12-15, and reads off on Base (8453) and Tempo (4217), where no task behaves
+differently until the owner turns it on.
 
 ## Motivation
 
