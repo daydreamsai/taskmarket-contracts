@@ -56,7 +56,7 @@ contract Rev034Upgrade is Script {
         vm.startBroadcast(ownerKey);
         // Resumable: a rerun after the whole cut landed only bumps the version. Paused across the
         // cut and unpaused after the bump unless FORGE_KEEP_PAUSED.
-        if (!paused) AdminFacet(diamond).pause();
+        if (!paused && pending) AdminFacet(diamond).pause();
         if (sendCut) {
             IDiamondCut.FacetCut[] memory all = cut();
             if (splitCut(block.chainid)) {
@@ -70,10 +70,20 @@ contract Rev034Upgrade is Script {
             }
         }
         if (pending) AdminFacet(diamond).setDiamondVersion(TARGET_VERSION);
-        if (!keepPaused) AdminFacet(diamond).unpause();
+        if (!keepPaused && (pending || paused)) AdminFacet(diamond).unpause();
         vm.stopBroadcast();
 
-        console.log(sendCut ? "cut sent" : "cut already on the diamond, skipped");
+        if (sendCut) {
+            console.log("cut sent");
+        } else if (pending) {
+            console.log("cut already on the diamond, skipped; version bumped");
+        } else if (cutComplete(diamond)) {
+            console.log("diamond already at rev034 with this build's code; nothing sent");
+        } else {
+            console.log(
+                "WARNING: diamond reads 34 but this build's rev034 code is not routed; check the routing by hand"
+            );
+        }
         console.log("Rev034 upgrade complete. Diamond:", diamond);
         console.log(
             "SettlementFacet: ", IDiamondLoupe(diamond).facetAddress(FacetSelectors.settlementFacetSelectors()[0])

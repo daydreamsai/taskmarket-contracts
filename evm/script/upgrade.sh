@@ -70,7 +70,9 @@ fi
 # Tempo pays gas in a TIP-20 stablecoin and verifies through Sourcify rather than Etherscan.
 NETWORK_FLAGS=()
 VERIFY_FLAGS=(--verify)
-BROADCAST_FLAGS=()
+# --slow sends each transaction only once the one before it is mined, and stops the run at the
+# first that fails on chain, so a version bump never lands after a cut that did not.
+BROADCAST_FLAGS=(--slow)
 case "$NETWORK" in
   42431|4217)
     export FOUNDRY_PROFILE=tempo
@@ -80,9 +82,8 @@ case "$NETWORK" in
     trap tempo_gas_fork_stop EXIT
     NETWORK_FLAGS=(--tempo.fee-token "${FORGE_FEE_TOKEN:?FORGE_FEE_TOKEN (or FORGE_FEE_TOKEN_TEMPO_*) not set}")
     VERIFY_FLAGS=(--verify --verifier sourcify --verifier-url https://contracts.tempo.xyz)
-    # --slow sends each transaction only once the one before it is mined: a diamondCut whose
-    # gas is estimated before its facets exist runs out of gas.
-    BROADCAST_FLAGS=(--slow)
+    # On Tempo --slow also matters for gas: a diamondCut whose gas is estimated before its
+    # facets exist runs out of gas.
     ;;
 esac
 

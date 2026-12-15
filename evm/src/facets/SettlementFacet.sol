@@ -534,6 +534,8 @@ contract SettlementFacet {
             address caller = LibGuards._effectiveSender(s);
             // Rev034: the evaluator of record decides; the requester keeps UseEvaluate.
             if (caller != evaluator && LibProject.isActingParty(s, taskId, caller)) revert ITMPCore.UseEvaluate();
+            // Called for its reverts; this branch reads the evaluator itself.
+            // slither-disable-next-line unused-return
             LibReview.requireEvaluator(s, taskId, caller);
             if (task.status != ITMPCore.TaskStatus.Review || task.deliverable == bytes32(0)) {
                 revert ITMPCore.WrongStatusForEvaluation();

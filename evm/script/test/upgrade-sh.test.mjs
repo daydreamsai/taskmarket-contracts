@@ -463,9 +463,9 @@ test("base networks skip the Tempo gas check", () => {
   assert.doesNotMatch(r.args[0], /gas-estimate-multiplier/);
 });
 
-// A diamondCut estimated before its facets are deployed runs out of gas, so a Tempo broadcast
-// sends each transaction only after the one before it is mined.
-for (const network of ["42431", "4217"]) {
+// Every broadcast sends each transaction only after the one before it is mined, so a failed cut
+// stops the run before the version bump (and on Tempo a cut is never estimated before its facets).
+for (const network of ["42431", "4217", "84532", "8453"]) {
   test(`${network}: the broadcast passes --slow`, () => {
     const r = run({
       network,
@@ -479,12 +479,3 @@ for (const network of ["42431", "4217"]) {
     assert.match(r.args[0], / --slow( |$)/);
   });
 }
-
-test("base networks broadcast without --slow", () => {
-  for (const network of ["84532", "8453"]) {
-    const r = run({ network, steps: ALL, version: 24 });
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.args[0], / --broadcast/);
-    assert.doesNotMatch(r.args[0], /--slow/);
-  }
-});

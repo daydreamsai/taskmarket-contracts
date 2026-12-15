@@ -235,6 +235,26 @@ contract Rev034UpgradeTest is Test, DiamondTestHelper {
         assertFalse(AdminFacet(address(market)).paused());
     }
 
+    function test_RerunAtRev034NeverPausesALiveDiamond() public {
+        new Rev034Upgrade().run();
+        vm.expectCall(address(market), abi.encodeWithSelector(AdminFacet.pause.selector), 0);
+        vm.expectCall(address(market), abi.encodeWithSelector(AdminFacet.unpause.selector), 0);
+        new Rev034Upgrade().run();
+        assertFalse(AdminFacet(address(market)).paused());
+    }
+
+    function test_ResumeAtRev034UnpausesAKeptPausedDiamond() public {
+        vm.setEnv("FORGE_KEEP_PAUSED", "true");
+        new Rev034Upgrade().run();
+        vm.setEnv("FORGE_KEEP_PAUSED", "false");
+        assertTrue(AdminFacet(address(market)).paused());
+        vm.setEnv("FORGE_RESUME_PAUSED", "true");
+        new Rev034Upgrade().run();
+        vm.setEnv("FORGE_RESUME_PAUSED", "false");
+        assertFalse(AdminFacet(address(market)).paused());
+        assertEq(AdminFacet(address(market)).diamondVersion(), 34);
+    }
+
     function test_RevertsUnlessAtRev033() public {
         placeAtVersion(address(market), 32);
         Rev034Upgrade up = new Rev034Upgrade();
