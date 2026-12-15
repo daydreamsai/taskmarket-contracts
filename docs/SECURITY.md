@@ -10,7 +10,10 @@ review, run as a Taskmarket bounty task
 opened 2026-07-13, closed 2026-07-20, settled 2026-07-23, 20 USDC reward, 311 submissions, with
 findings rated and paid to multiple reviewers. Its scope was the diamond facets, AppStorage,
 access control, escrow and payout, the reward vault and hooks, reviewed against this repository
-at revision rev010. Later revisions (rev011 onward) have not had an independent review.
+at revision rev010. Rev030 and rev031 fix findings from further external reviews of the later
+contracts (see their revision documents); those were not a full audit of the system. The revision
+documents record no independent review of rev032 onward, which adds campaign mode, the escrow close
+guard and evaluator revision requests.
 
 ---
 
@@ -33,13 +36,13 @@ Configuration: `packages/contracts/evm/slither.config.json`
 
 CI fails on any medium or high finding (`fail_on: medium`). The following detectors are excluded project-wide with justification:
 
-| Detector | Reason for exclusion |
-|---|---|
-| `naming-convention` | Informational style rule; `forge fmt` + `solhint` handle naming conventions |
-| `unused-state` | AppStorage fields are intentionally reserved for use by facets via delegatecall — not dead code |
-| `timestamp` | `block.timestamp` is required for all deadline checks; `not-rely-on-time` is also off in solhint for the same reason |
-| `low-level-calls` | Informational detector for any `.call()` usage; both call sites are handled explicitly (see inline suppressions) |
-| `solc-version` | 0.8.24 is intentional — it adds transient storage opcodes and improved error messages; Slither recommends 0.8.18 |
+| Detector            | Reason for exclusion                                                                                                 |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `naming-convention` | Informational style rule; `forge fmt` + `solhint` handle naming conventions                                          |
+| `unused-state`      | AppStorage fields are intentionally reserved for use by facets via delegatecall — not dead code                      |
+| `timestamp`         | `block.timestamp` is required for all deadline checks; `not-rely-on-time` is also off in solhint for the same reason |
+| `low-level-calls`   | Informational detector for any `.call()` usage; both call sites are handled explicitly (see inline suppressions)     |
+| `solc-version`      | 0.8.24 is intentional — it adds transient storage opcodes and improved error messages; Slither recommends 0.8.18     |
 
 Any suppression that applies to a specific line rather than the whole project uses an inline `// slither-disable-next-line` comment with a rationale comment above it. The `controlled-delegatecall` detector is excluded project-wide because `Diamond.fallback` performs a selector-gated `delegatecall` to registered facets only — not to arbitrary addresses. See `relay` in `TaskMarketForwarder.sol` for inline suppressions.
 
@@ -59,9 +62,9 @@ Configuration: `packages/contracts/evm/.solhint.json`
 
 ### Reentrancy
 
-Every external function that performs a token transfer or calls an external hook contract carries the `nonReentrant` modifier. This includes `createTask`, `claimTask`, `selectWorker`, `submitWork`, `submitBid`, `submitPitch`, `submitProof`, `appeal`, `assignEvaluator`, `forfeitAndReopen`, and all acceptance and payout paths.
+Every external function that performs a token transfer or calls an external hook contract carries the `nonReentrant` modifier. This includes `createTask`, `claimTask`, `selectWorker`, `submitWork`, `submitBid`, `submitPitch`, `submitProof`, `appeal`, `assignEvaluator`, `forfeitAndReopen`, `requestRevision`, `rejectDelivery`, the campaign entry, settlement and close calls, and all acceptance and payout paths.
 
-`on*` hook calls (`onComplete`, `onCancel`, `onExpire`, `onForfeit`) are wrapped in try-catch so a buggy or malicious hook cannot block fund recovery. `check*` hooks fire after state commits but before transfers — a rejection reverts all state changes cleanly without leaving the contract in an inconsistent state.
+After-callbacks (`afterComplete`, `afterCancel`, `afterExpire`, `afterForfeit`, `afterAction`) are best effort: a revert, a wrong return, a changed code hash or too little gas is reported with `HookCallFailedV2` and cannot block fund recovery, a timeout, a forfeit or a dispute ruling. The accept, cancel and rejected-delivery paths and `finalizeVerdict` before expiry run their covered after-callbacks strictly, so they either run or the action reverts `InsufficientGasForHooks`. Before-callbacks are vetoes that fail closed: anything but the callback's own selector as one 32-byte word reverts the whole call (`HookRejected`), so a veto never leaves a partial state change.
 
 ### Checks-Effects-Interactions (CEI)
 
@@ -77,7 +80,11 @@ Rev027 closes that gap with `requesterTimeout(taskId)`. Once the decision window
 
 These liveness exits (`refundExpired`, `finalizeVerdict`, `settleLapsedReview`, `evaluatorTimeout`, `requesterTimeout`) read no caller, so none requires the PGTR forwarder. Taskmarket's relayer may still call them for users, as a convenience rather than a gate.
 
-Evaluator stakes are pulled in via `transferFrom` at assignment time and returned atomically at evaluation time. A timed-out evaluator forfeits their stake to the fee recipient.
+A delivery that has been seen is never refunded over. `refundExpired` reverts `DeliveryPending` while a Claim, Pitch or Auction task holds an undecided delivery: under the requester's review window, superseded by an open revision request, or in `Review` with an evaluator. The exits are `acceptSubmission`, `rejectDelivery`, `settleLapsedReview` (permissionless once the review window lapses), `evaluate` and `evaluatorTimeout`. A revision request, from the requester or from the evaluator, extends `expiryTime` to the window it opens and so cannot be used to refund early; `maxRevisions` bounds how many windows a task can chain, and the count is shared by both reviewers and kept when an evaluator times out. A campaign cannot be refunded until its settle grace has passed, and `finishCampaign` ends a closing campaign once the held units' window has lapsed. A refund a token refuses on a campaign is parked and paid to that requester on `claimCampaignRefund`, so a blocklisted requester cannot stop the campaign from ending.
+
+An evaluator stake arrives with the forwarded payment at assignment (the forwarder must report exactly the stake, `ForwardedPaymentMismatch` otherwise), or is drawn from the project's pool for a project task; the diamond never calls `transferFrom` on the requester for it. It is returned atomically at evaluation time. An evaluator that issues a verdict gets its stake back; a timed-out evaluator forfeits it to the fee recipient. Neither a revision request nor a resubmission moves the stake.
+
+The pooled escrow keeps an account of what it owes. `totalLiabilities` is the sum of what every booked task is owed, each payout is capped at what its task's liability fell by (`EscrowOverdrawn`), and a call that would leave the balance below `totalLiabilities` reverts `EscrowInsolvent`. The owner can sweep only the balance above it.
 
 ### Upgradability
 
@@ -128,6 +135,38 @@ contract until the transfer succeeds.
 Integrators should document this risk to requesters and workers operating in regulated
 contexts where USDC blocklist exposure is plausible.
 
+### Roles and Deadline Rules
+
+Every call that acts for a party is relayed through a trusted forwarder, which names the actor, except the campaign calls `closeCampaign`, `settleCampaign`, `rejectCampaignEntries`, `setCampaignPaused` and `setCampaignSettler`, which also accept a direct call from the party. The role
+checks below are enforced on chain; the revert is the typed error shown.
+
+| Call                                                                            | Who may call                                                                                                                                                                                                     | Deadline and state rules                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `requestRevision` on a task without an evaluator                                | The requester (`NotRequester`)                                                                                                                                                                                   | A delivery is under review (`DeliverableRequired`), `block.timestamp <= reviewDeadline` (`ReviewWindowClosed`), `revisionsUsed < maxRevisions` (`RevisionsExhausted`)                                                                                                                                          |
+| `requestRevision` on a Claim, Pitch or Auction task with an evaluator           | The evaluator of record only (`NotEvaluator`). A requester, operator or project owner who is not the evaluator gets `UseEvaluate`; an evaluator that is itself an acting party gets `EvaluatorCannotBeRequester` | Task in `Review` with a deliverable (`WrongStatusForEvaluation`), `block.timestamp <= phaseDeadline` (`EvaluationWindowClosed`), no revision open (`RevisionOpen`), count not used up and the new window inside the task's expiry (`RevisionsExhausted`), and inside a project's end (`ReviewWindowShortened`) |
+| `submitWork` resubmission on an evaluated task                                  | The task's worker (`WorkerMismatch`)                                                                                                                                                                             | Only while a revision is open; a second one or one after `revisionDueAt` reverts `TaskNotClaimed` or `WorkerNotSelected`                                                                                                                                                                                       |
+| `evaluate`                                                                      | The evaluator of record (`NotEvaluator`), who is not an acting party                                                                                                                                             | At or before `phaseDeadline` (`EvaluationWindowClosed`); not while a revision is open (`RevisionOpen`)                                                                                                                                                                                                         |
+| `evaluatorTimeout`                                                              | Anyone                                                                                                                                                                                                           | Strictly after `phaseDeadline` (`EvaluationWindowNotExpired`), so at most one of `evaluate` and the timeout can succeed at any moment (while a revision is open neither can)                                                                                                                                   |
+| `acceptSubmission`, `rejectDelivery`, `settleLapsedReview` on an evaluated task | No one (`UseEvaluate`)                                                                                                                                                                                           | The evaluator decides                                                                                                                                                                                                                                                                                          |
+| `settleLapsedReview`                                                            | Anyone                                                                                                                                                                                                           | Only after the review window has lapsed (`ReviewWindowOpen`); consults no before-callback                                                                                                                                                                                                                      |
+| `appeal`                                                                        | The awarded worker, or on a contest a co-winner the verdict awards                                                                                                                                               | Inside the appeal window; never the evaluator or resolver (`InvalidWorker`)                                                                                                                                                                                                                                    |
+| `resolveDispute`                                                                | The dispute resolver, who is not an acting party                                                                                                                                                                 | While the task is `Disputed`; once the resolution window has passed unresolved, `refundExpired` settles the original verdict                                                                                                                                                                                   |
+| `settleCampaign`, `rejectCampaignEntries`                                       | The requester or the campaign's settler                                                                                                                                                                          | Inside the settle grace (`SettleGraceOver`); a settler's payouts and rejections together stop at its allowance                                                                                                                                                                                                 |
+| `closeCampaign`                                                                 | The requester                                                                                                                                                                                                    | With entries pending, not until a decision window after the settler was last weakened (`SettlerChangeTooRecent`)                                                                                                                                                                                               |
+
+The evaluator and the dispute resolver of a task cannot be its worker: `claimTask`, `selectWorker`,
+`submitWork`, `submitBid`, `selectLowestBidder`, `acceptAuction` and `appeal` revert `InvalidWorker`
+for them, and no award that names one is valid. On a project task the requester of record, the project
+operator and the project owner are barred from working the task as well, and an evaluator or dispute
+resolver that is one of them is refused. These rules are checked when a party acts, not only when it is
+assigned, because control of a project task can change hands afterwards.
+
+A verdict and a ruling are validated when issued, by one rule set: at most the chain's `maxSubmissionWinners`
+entries, a total within the escrowed reward less the evaluator fee (the accepted price on an auction),
+no zero recipient, no duplicate worker, and on a Bounty or Benchmark a unique rank of at least 1 for a
+worker who submitted and was not rejected. An invalid one reverts at `evaluate` or `resolveDispute`, so a
+verdict that could not be paid can never be stored.
+
 ### Hook Contract Destruction
 
 EIP-6780 (Cancun) restricts `SELFDESTRUCT` to contracts that are deployed and destroyed
@@ -135,16 +174,19 @@ within the same transaction. After Cancun, a hook contract cannot be destroyed e
 that same-transaction deploy pattern. This makes hook destruction a deployment-time risk
 only, not an ongoing operational risk.
 
-`on*` hooks (`onComplete`, `onCancel`, `onExpire`, `onForfeit`) are wrapped in try-catch:
-if a hook contract is destroyed, the outer call fails silently and does not block fund
-recovery.
+Each attached hook is pinned to its code hash. An after-callback is best effort: if a hook contract
+is destroyed or its code changed, the callback is skipped and reported with `HookCallFailedV2`, and
+does not block fund recovery.
 
-`check*` hooks (`checkFund`, `checkClaim`, etc.) are not try-catch. If a `check*` hook
-is destroyed, the low-level call returns empty data, which fails ABI decoding, and the
-calling function reverts. Task state changes before that call point are also reverted.
-For `createTask`, this means the task is never created and no funds move — no harm done.
-For mid-lifecycle functions (like `acceptSubmission`), state changes are reverted cleanly.
-No funds are permanently stranded because `refundExpired` does not call `check*` hooks.
+A before-callback is not best effort. If the hook's code changed, or it returns anything but its own
+selector, the calling function reverts with `HookCodeChanged` or `HookRejected`, and any state
+change before that call point is reverted too. An account that carries an EIP-7702 delegation is
+refused as a hook at attach (`HookDelegatedAccount`), because its code can change without a new
+address. For `createTask`, a failing before-callback means the task is never created and no funds
+move. For mid-lifecycle functions (like `acceptSubmission`), state changes are reverted cleanly. No
+funds are permanently stranded because `refundExpired`, the timeouts, a forfeit and a dispute ruling do
+not depend on a before-callback, and `releaseClaim` ignores a `Disallowed` release term when a hook
+that can veto submissions is attached or has changed code.
 
 ---
 
@@ -188,7 +230,12 @@ The owner (`LibDiamond.contractOwner`) can:
 - `addForwarder` / `removeForwarder`, which decides which relayer may act for users
 - `setDefaultFeeBps` and `setFeeRecipient`
 - `setReputationRegistry` and `setDefaultHooksV2` (the V1 `setDefaultHooks` was removed in rev030)
-- `setMinAppealWindowSecs` and `setMinFeedbackGas`
+- `setMinAppealWindowSecs`, `setMinFeedbackGas` and `setMinEvaluationWindowSecs`
+- `setTermsBounds` (the bounds on requester-chosen windows, fees and `maxRevisions`), `setTaskLimits`,
+  `setMaxSubmissionWinners`, `setHookGasStipend`, `setIdentityRegistry` and `setFeedbackValue`
+- `setDefaultHooksV2`, `setHookCapabilityGas` and `setMaxHookFeeBps`
+- `sweepSurplus` (only the balance above `totalLiabilities`), `backfillLiabilities` and `completeLiabilities`
+- `setMaxCampaignBatch` and `setCampaignMinUnitPrice`
 - `setDiamondVersion`
 - `transferOwnership` (two-step, completed by `acceptOwnership`)
 

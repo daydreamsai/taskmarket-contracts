@@ -14,6 +14,36 @@ Each family folder is its own tool root: run Foundry commands from `evm/`.
 Clone with `git clone --recursive`, or run `git submodule update --init --recursive` after
 cloning: the Foundry libraries under `evm/lib/` are git submodules.
 
+## Protocol revisions
+
+The standard is [ERC-8195](docs/specs/erc8195/erc-8195.md), and each change to the contracts has a
+revision document beside it in [`docs/specs/erc8195/`](docs/specs/erc8195/). The Diamond reports the
+revision it runs with `diamondVersion()`. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) lists what
+each of the sixteen facets serves, and [`docs/SECURITY.md`](docs/SECURITY.md) lists who may call what
+and the deadline rules.
+
+| Chain                    | Chain id | `diamondVersion()` on 2026-12-15 |
+| ------------------------ | -------- | -------------------------------- |
+| Base Sepolia             | 84532    | 34                               |
+| Tempo Testnet (Moderato) | 42431    | 34                               |
+| Base Mainnet             | 8453     | 33                               |
+| Tempo Mainnet            | 4217     | 33                               |
+
+The values come from on-chain reads on 2026-12-15. Read `diamondVersion()` on chain before relying on this table.
+
+| Revision | What it adds                                                                                                                                                      |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| rev025   | Per-task settlement terms, the requester's review window with `requestRevision` (up to `maxRevisions`), `rejectDelivery`, `settleLapsedReview` and `releaseClaim` |
+| rev026   | Escrow liabilities and the solvency check                                                                                                                         |
+| rev027   | Reserved workers, projects and the funding pool contract, `requesterTimeout`                                                                                      |
+| rev028   | Task Hook V2 and the settlement record                                                                                                                            |
+| rev029   | Project grant re-grant, cap changes, owner transfer and end-date extension                                                                                        |
+| rev030   | Hook roles follow task control, a per-chain winner cap and the security fixes from an external review                                                             |
+| rev031   | One award rule set for verdicts and rulings, judges barred from working their task, and the Sponsored Task fixes                                                  |
+| rev032   | Campaign mode                                                                                                                                                     |
+| rev033   | Campaign close guard, parked refunds and an owner-set minimum unit price                                                                                          |
+| rev034   | An evaluator can send the delivery under its review back for a revision (`requestRevision`, `RevisionRequested`)                                                  |
+
 ## Sponsored Tasks deployments by chain
 
 Sponsored Tasks (the `SponsoredTaskHook` extension, see

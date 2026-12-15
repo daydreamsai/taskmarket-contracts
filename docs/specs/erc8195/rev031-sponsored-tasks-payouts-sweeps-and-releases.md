@@ -2,7 +2,12 @@
 
 ## Status
 
-Implemented; not deployed on any chain. It follows rev030. Changes 1 to 12 live in the Sponsored
+Implemented. The diamond cut (`Rev031Upgrade`, `diamondVersion()` 31) is live on Base Sepolia (84532),
+Tempo Moderato (42431), Base (8453) and Tempo (4217): the rev032 step refuses any diamond that is
+not at rev031, and each of the four diamonds then read 32 on 2026-12-07, so each ran rev031 before
+that date. The date and transactions of each rev031 cut are not recorded. Nothing records whether the Sponsored Task V2 hook upgrades, the new vault factories and
+settlers, the redeployed `PayoutGateHook` or the Solana Sponsored Tasks program are deployed on any
+chain. It follows rev030. Changes 1 to 12 live in the Sponsored
 Tasks contracts around the diamond; changes 13 to 41 fix findings from two further reviews (Cyclops
 and Cantina), most of them in the diamond. `Rev031Upgrade` replaces the eleven facets whose code
 changed (`AcceptanceFacet`, `AdminFacet`, `AuctionFacet`, `CoreFacet`, `EvaluatorFacet`,

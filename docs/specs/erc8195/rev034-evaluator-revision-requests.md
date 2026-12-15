@@ -2,9 +2,10 @@
 
 ## Status
 
-Implemented in this change, not yet deployed. Rev034 is one facet cut: it replaces
-`SettlementFacet`, `WorkerFacet`, `EvaluatorFacet`, `CampaignFacet` and `RegistryFacet` and adds no
-selector and no `AppStorage` field.
+Implemented and live on Base Sepolia (84532) and Tempo Moderato (42431) since 2026-12-15; each of
+those diamonds reads `diamondVersion()` 34. Not deployed on any mainnet yet: Base (8453) and Tempo
+(4217) read 33. These facts come from on-chain reads on 2026-12-15. Rev034 is one facet cut: it replaces `SettlementFacet`, `WorkerFacet`,
+`EvaluatorFacet`, `CampaignFacet` and `RegistryFacet` and adds no selector and no `AppStorage` field.
 
 ## Motivation
 
@@ -58,7 +59,7 @@ count it had, so the requester cannot send the work back more times than the ter
 
 **What does not change.**
 
-- The requester still gets `UseEvaluate` from `requestRevision`, `acceptDelivery`, `rejectDelivery`
+- The requester still gets `UseEvaluate` from `requestRevision`, `acceptSubmission`, `rejectDelivery`
   and `settleLapsedReview` on a task with an evaluator.
 - A task without an evaluator keeps the rev025 review loop exactly as it is.
 - A council or panel acts through its evaluator of record. Rev034 adds no per-member path.

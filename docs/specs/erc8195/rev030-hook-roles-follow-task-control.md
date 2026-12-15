@@ -2,7 +2,14 @@
 
 ## Status
 
-Implemented; not deployed on any chain. It follows rev029. Part 1 (hook call roles) changes
+Implemented and live on Base Sepolia (84532), Tempo Moderato (42431), Base (8453) and Tempo (4217).
+After the cut each diamond read `diamondVersion()` 30, unpaused, with the removed selectors unrouted
+and the winner cap at 50 on the two Base chains and 30 on the two Tempo chains. The mainnet cuts were
+sent on 2026-11-12; the testnet cuts came first and their date is not recorded. On 2026-11-12 the hook
+implementations were upgraded in place and the proof gate hook was redeployed at a new address on
+each of the four chains. Nothing records the Solana Sponsored Tasks program or the
+`SponsoredTaskSettler` change (changes 28 and 29) as deployed on any chain. It follows rev029. Part 1
+(hook call roles) changes
 `HooksV2Facet`. Part 2 fixes the findings of an external security review of rev029 that were
 accepted: it replaces thirteen facets (`DiamondCutFacet` included), Adds two `AdminFacet` selectors,
 Removes three selectors that only V1 hook dispatch used (change 30), appends one `AppStorage` field
@@ -453,24 +460,24 @@ only to keep V1 hooks from blocking a forced exit.
 
 **Change.** V1 hook dispatch is removed. No code path calls a V1 hook any more.
 
-- *Dispatch.* `LibHooks` and `HookDispatchFacet` lose the V1 attach (`_attachV1`, including the path
+- _Dispatch._ `LibHooks` and `HookDispatchFacet` lose the V1 attach (`_attachV1`, including the path
   a diamond below rev028 took), the V1 `check*` calls for claim, worker selection, auction
   acceptance, submit and evaluate, `checkComplete` (including its Disputed-state variant), and the V1
   `onComplete`, `onCancel`, `onExpire` and `onForfeit` calls with their gas helpers. The settlement
   record still runs for every task.
-- *A pre-cut task is a task with no hooks.* A task with `getTaskHookVersion` 0 has no V2
+- _A pre-cut task is a task with no hooks._ A task with `getTaskHookVersion` 0 has no V2
   attachments, so every callback is skipped for it. Its V1 hook list stays in `AppStorage.taskHooks`,
   which nothing reads. It creates no more hook calls than a task created with an empty list: it can
   still be claimed, delivered, accepted, evaluated, appealed, resolved, cancelled, released, rejected,
   forfeited and refunded at expiry, and a lapsed review or an evaluator timeout still settles. The
   settlement record is written when it ends, as before. `getTaskHooks` returns an empty list for it
   (it reads V2 attachments only); `getTaskHooksV2` is empty and `getTaskHookVersion` stays 0.
-- *`_canVetoSubmit`.* `releaseClaim` no longer counts a V1 list as a hook that can veto `submitWork`,
+- _`_canVetoSubmit`._ `releaseClaim` no longer counts a V1 list as a hook that can veto `submitWork`,
   so a pre-cut Claim task follows the plain release rules.
-- *Default hooks.* `setDefaultHooks` and `getDefaultHooks` are removed. `setTaskLimits` compares
+- _Default hooks._ `setDefaultHooks` and `getDefaultHooks` are removed. `setTaskLimits` compares
   `maxHooks` to the V2 default list only. `setDefaultHooksV2` is unchanged. The V1 default list a
   diamond still holds in `AppStorage.defaultHooks` is dead data.
-- *Contracts.* `TaskTokenRewardHook`, `SponsoredTaskHook`, `RemoteSponsoredTaskHook`, the V1
+- _Contracts._ `TaskTokenRewardHook`, `SponsoredTaskHook`, `RemoteSponsoredTaskHook`, the V1
   `BaseTMPHook` and the three reference hooks built on it are deleted from the sources, with their
   tests and the deploy and upgrade scripts only they used (`DeployRewardHook`,
   `DeployRewardHookTestnet`, `SwapRewardHook`, `UpgradeRewardHook`, `UpgradeSponsoredTask`,
@@ -478,14 +485,14 @@ only to keep V1 hooks from blocking a forced exit.
   chain and keep their own state; the diamond no longer calls them. `DeploySponsoredTask` now deploys
   the shared registry and fee policy only. The `ITMPHook` interface stays so the diamond can still
   recognise a V1 hook by its ERC-165 id and refuse it with `HookV1Retired`.
-- *Removed selectors.* Three selectors leave the diamond, in the same cut: `setDefaultHooks(address[])`
+- _Removed selectors._ Three selectors leave the diamond, in the same cut: `setDefaultHooks(address[])`
   (`0x435f2c47`) and `getDefaultHooks()` (`0xe98650f3`) on `AdminFacet`, and the internal
   `hookCheckCompleteV1(bytes32,(bool,uint8,uint16,uint16,bytes32[],bytes32,(address,uint256,uint16)[]),bool)`
   (`0x9685ec9c`) on `HookDispatchFacet`. `getTaskHooks`, `getTaskHookVersion`, `getTaskContext` and
   every other selector stay.
-- *Storage.* `AppStorage` is append-only, so `defaultHooks` and `taskHooks` stay in place, unused.
+- _Storage._ `AppStorage` is append-only, so `defaultHooks` and `taskHooks` stay in place, unused.
   `taskHookVersion`, `taskHooksV2` and `defaultHooksV2` are unchanged.
-- *Unused declarations.* The V1 errors `HookCheck*Rejected` and `InsufficientGasForHook` and the
+- _Unused declarations._ The V1 errors `HookCheck*Rejected` and `InsufficientGasForHook` and the
   events `HookRegistered`, `HookCallFailed` and `DefaultHooksSet` stay declared in `ITMPCore`, because logs and transactions
   from before rev030 carry them. No facet emits or raises them any more, so they leave the diamond's
   generated ABI; `abi/retired/TaskMarketV1Hooks.json` keeps their definitions in the `TaskMarket`
@@ -558,7 +565,7 @@ Part 2:
   `CommitmentTermsFrozen(bytes32)` (`RemoteSponsoredTaskHookV2`), `FutureFirstSeen()`
   (`TaskTokenRewardHookV2`).
 - Changed signature: `RemoteSponsoredTaskHookV2.taskByCommitment(remoteChainId, vault,
-commitmentNonce, manager)` takes the creating manager; the three-argument form stays for
+  commitmentNonce, manager)` takes the creating manager; the three-argument form stays for
   commitments recorded before rev030.
 - New internal constants (`LibHooksV2`): `MAX_EXIT_HOOK_GAS` (6M) and `SKIP_RESERVE`.
 
@@ -606,37 +613,37 @@ The rest of the rollout, in order, once the cut has landed:
 
 ## Affected Files
 
-| File (under `packages/contracts/`)                             | Change                                                            |
-| -------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `evm/src/facets/HooksV2Facet.sol`                              | `_isProject` and `_roles` follow `LibProject.mayAct` (1, 2)       |
-| `evm/src/facets/SettlementFacet.sol`                           | `_canVetoSubmit` counts a changed codehash (3)                    |
-| `evm/src/facets/HookDispatchFacet.sol`                         | 7702 refusal (4), neutral-appeal rule at attach (6)               |
-| `evm/src/facets/EvaluatorFacet.sol`                            | Stake from the verdict (5), timeout (9), winner cap and rank (10) |
-| `evm/src/facets/AcceptanceFacet.sol`                           | Records applied awards (11), winner cap (10)                      |
-| `evm/src/facets/AdminFacet.sol`                                | Winner-cap setter and view (10), terms-bounds check (8)           |
-| `evm/src/facets/WorkerFacet.sol`                               | Project-bounded evaluation deadline (8)                           |
-| `evm/src/libraries/LibTaskMarket.sol`                          | Evaluation window ceiling (8), resolver rule (6)                  |
-| `evm/src/libraries/LibProject.sol`                             | Refund cap (7), `boundDeadline` (8)                               |
-| `evm/src/libraries/LibAppStorage.sol`                          | `maxSubmissionWinners` appended (10)                              |
-| `evm/src/libraries/LibRevision.sol`                            | `CURRENT_REVISION` 30                                             |
-| `evm/src/FundingPool.sol`                                      | No new generation while outstanding; revision 30 (7)              |
-| `evm/src/hooks/TaskTokenRewardHookV2.sol`                      | Bonus paid in `afterComplete` from settled awards (11, 13)        |
-| `evm/src/hooks/base/LibSettledAwards.sol`                      | Shared settled-awards lookup (13)                                 |
-| `evm/src/hooks/sponsored-task/SponsoredTaskHookV2.sol`         | Recommit from the stored verdict (13)                             |
-| `evm/src/hooks/sponsored-task/RemoteSponsoredTaskHookV2.sol`   | Recommit from the stored verdict (13)                             |
-| `evm/src/facets/DiamondCutFacet.sol`                           | Replaced so the init-calldata guard is live (23)                  |
-| `evm/src/libraries/LibHooksV2.sol`, `LibHooks.sol`             | Exit gas cap and reserves (15), observer gas skip (14), V1 dispatch removed (30) |
-| `evm/src/hooks/proof-gate/ProofGateHook.sol`                   | Live caller roles through the diamond (26)                        |
-| `evm/src/hooks/sponsored-task/SponsoredTaskSettler.sol`        | Raising the claim delay cancels a pending reduction (28)          |
-| `evm/script/DeployHooksV2.s.sol`, `SwapRewardHook.s.sol`       | Rev030 preconditions, reward hook admin handoff (27)              |
-| `evm/appstorage-layout.snapshot.json`                          | Committed `AppStorage` layout for the append-only check (27)      |
-| `solana/programs/sponsored-tasks/src/*`                        | Cluster-bound, expiring payout bindings; pending change (29)      |
-| `evm/src/interfaces/*`                                         | New errors, event and functions                                   |
-| `evm/script/upgrades/Rev030Upgrade.s.sol`                      | The cut, pool upgrade and Tempo winner cap                        |
-| `evm/script/DeployHooksV2.s.sol`                               | `UpgradeRewardHookV2`, the sponsored hook upgrades (13)           |
-| `evm/script/lib/FacetSelectors.sol`                            | rev030 AdminFacet selector sets, the three Removed selectors (30) |
-| `evm/src/facets/*.sol`, `evm/src/interfaces/*.sol`             | V1 dispatch and default hooks removed (30)                        |
-| `evm/src/hooks/` V1 hooks, `evm/script/` V1 deploy scripts     | Deleted (30)                                                      |
-| `evm/abi/retired/TaskMarketV1Hooks.json`, `evm/scripts/generate-abi.ts` | V1 events and errors kept in the generated ABI (30)     |
-| `evm/test/Rev030*.t.sol`, `evm/test/*.t.sol`                   | Tests for every change; upgrade and full-sequence parity          |
-| `docs/specs/erc8195/rev025-*.md`, `rev026-*.md`, `rev028-*.md` | Dated correction notes (12)                                       |
+| File (under `packages/contracts/`)                                      | Change                                                                           |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `evm/src/facets/HooksV2Facet.sol`                                       | `_isProject` and `_roles` follow `LibProject.mayAct` (1, 2)                      |
+| `evm/src/facets/SettlementFacet.sol`                                    | `_canVetoSubmit` counts a changed codehash (3)                                   |
+| `evm/src/facets/HookDispatchFacet.sol`                                  | 7702 refusal (4), neutral-appeal rule at attach (6)                              |
+| `evm/src/facets/EvaluatorFacet.sol`                                     | Stake from the verdict (5), timeout (9), winner cap and rank (10)                |
+| `evm/src/facets/AcceptanceFacet.sol`                                    | Records applied awards (11), winner cap (10)                                     |
+| `evm/src/facets/AdminFacet.sol`                                         | Winner-cap setter and view (10), terms-bounds check (8)                          |
+| `evm/src/facets/WorkerFacet.sol`                                        | Project-bounded evaluation deadline (8)                                          |
+| `evm/src/libraries/LibTaskMarket.sol`                                   | Evaluation window ceiling (8), resolver rule (6)                                 |
+| `evm/src/libraries/LibProject.sol`                                      | Refund cap (7), `boundDeadline` (8)                                              |
+| `evm/src/libraries/LibAppStorage.sol`                                   | `maxSubmissionWinners` appended (10)                                             |
+| `evm/src/libraries/LibRevision.sol`                                     | `CURRENT_REVISION` 30                                                            |
+| `evm/src/FundingPool.sol`                                               | No new generation while outstanding; revision 30 (7)                             |
+| `evm/src/hooks/TaskTokenRewardHookV2.sol`                               | Bonus paid in `afterComplete` from settled awards (11, 13)                       |
+| `evm/src/hooks/base/LibSettledAwards.sol`                               | Shared settled-awards lookup (13)                                                |
+| `evm/src/hooks/sponsored-task/SponsoredTaskHookV2.sol`                  | Recommit from the stored verdict (13)                                            |
+| `evm/src/hooks/sponsored-task/RemoteSponsoredTaskHookV2.sol`            | Recommit from the stored verdict (13)                                            |
+| `evm/src/facets/DiamondCutFacet.sol`                                    | Replaced so the init-calldata guard is live (23)                                 |
+| `evm/src/libraries/LibHooksV2.sol`, `LibHooks.sol`                      | Exit gas cap and reserves (15), observer gas skip (14), V1 dispatch removed (30) |
+| `evm/src/hooks/proof-gate/ProofGateHook.sol`                            | Live caller roles through the diamond (26)                                       |
+| `evm/src/hooks/sponsored-task/SponsoredTaskSettler.sol`                 | Raising the claim delay cancels a pending reduction (28)                         |
+| `evm/script/DeployHooksV2.s.sol`, `SwapRewardHook.s.sol`                | Rev030 preconditions, reward hook admin handoff (27)                             |
+| `evm/appstorage-layout.snapshot.json`                                   | Committed `AppStorage` layout for the append-only check (27)                     |
+| `solana/programs/sponsored-tasks/src/*`                                 | Cluster-bound, expiring payout bindings; pending change (29)                     |
+| `evm/src/interfaces/*`                                                  | New errors, event and functions                                                  |
+| `evm/script/upgrades/Rev030Upgrade.s.sol`                               | The cut, pool upgrade and Tempo winner cap                                       |
+| `evm/script/DeployHooksV2.s.sol`                                        | `UpgradeRewardHookV2`, the sponsored hook upgrades (13)                          |
+| `evm/script/lib/FacetSelectors.sol`                                     | rev030 AdminFacet selector sets, the three Removed selectors (30)                |
+| `evm/src/facets/*.sol`, `evm/src/interfaces/*.sol`                      | V1 dispatch and default hooks removed (30)                                       |
+| `evm/src/hooks/` V1 hooks, `evm/script/` V1 deploy scripts              | Deleted (30)                                                                     |
+| `evm/abi/retired/TaskMarketV1Hooks.json`, `evm/scripts/generate-abi.ts` | V1 events and errors kept in the generated ABI (30)                              |
+| `evm/test/Rev030*.t.sol`, `evm/test/*.t.sol`                            | Tests for every change; upgrade and full-sequence parity                         |
+| `docs/specs/erc8195/rev025-*.md`, `rev026-*.md`, `rev028-*.md`          | Dated correction notes (12)                                                      |
