@@ -5379,6 +5379,11 @@ export const TaskMarketABI = [
   },
   {
     "type": "error",
+    "name": "ReviewWindowShortened",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "RevisionsExhausted",
     "inputs": []
   },
@@ -5790,11 +5795,6 @@ export const TaskMarketABI = [
   {
     "type": "error",
     "name": "ReservedDeliveryPeriodShortened",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "ReviewWindowShortened",
     "inputs": []
   },
   {

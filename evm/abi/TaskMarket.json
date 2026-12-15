@@ -5371,6 +5371,11 @@
   },
   {
     "type": "error",
+    "name": "ReviewWindowShortened",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "RevisionsExhausted",
     "inputs": []
   },
@@ -5782,11 +5787,6 @@
   {
     "type": "error",
     "name": "ReservedDeliveryPeriodShortened",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "ReviewWindowShortened",
     "inputs": []
   },
   {

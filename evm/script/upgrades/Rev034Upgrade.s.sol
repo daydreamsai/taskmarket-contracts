@@ -50,8 +50,12 @@ contract Rev034Upgrade is Script {
             "Rev034Upgrade: diamond is already paused; set FORGE_RESUME_PAUSED=true to resume a stopped run"
         );
         bool pending = currentVersion != TARGET_VERSION;
-        bool sendCut = pending && !cutComplete(diamond);
+        bool routed = cutComplete(diamond);
+        // A diamond that reads 34 without this build's code is not ours to resume or unpause.
+        require(pending || routed, "Rev034Upgrade: diamond reads 34 but this build's rev034 code is not routed");
+        bool sendCut = pending && !routed;
         bool keepPaused = vm.envOr("FORGE_KEEP_PAUSED", false);
+        bool sendUnpause = !keepPaused && (pending || paused);
 
         vm.startBroadcast(ownerKey);
         // Resumable: a rerun after the whole cut landed only bumps the version. Paused across the
@@ -70,19 +74,17 @@ contract Rev034Upgrade is Script {
             }
         }
         if (pending) AdminFacet(diamond).setDiamondVersion(TARGET_VERSION);
-        if (!keepPaused && (pending || paused)) AdminFacet(diamond).unpause();
+        if (sendUnpause) AdminFacet(diamond).unpause();
         vm.stopBroadcast();
 
         if (sendCut) {
             console.log("cut sent");
         } else if (pending) {
             console.log("cut already on the diamond, skipped; version bumped");
-        } else if (cutComplete(diamond)) {
-            console.log("diamond already at rev034 with this build's code; nothing sent");
+        } else if (sendUnpause) {
+            console.log("diamond already at rev034 with this build's code; unpaused");
         } else {
-            console.log(
-                "WARNING: diamond reads 34 but this build's rev034 code is not routed; check the routing by hand"
-            );
+            console.log("diamond already at rev034 with this build's code; nothing sent");
         }
         console.log("Rev034 upgrade complete. Diamond:", diamond);
         console.log(

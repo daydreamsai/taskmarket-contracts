@@ -255,6 +255,18 @@ contract Rev034UpgradeTest is Test, DiamondTestHelper {
         assertEq(AdminFacet(address(market)).diamondVersion(), 34);
     }
 
+    function test_RefusesAt34WithoutThisBuildsCodeAndNeverUnpauses() public {
+        placeAtVersion(address(market), 34);
+        vm.prank(owner);
+        AdminFacet(address(market)).pause();
+        vm.setEnv("FORGE_RESUME_PAUSED", "true");
+        Rev034Upgrade up = new Rev034Upgrade();
+        vm.expectRevert("Rev034Upgrade: diamond reads 34 but this build's rev034 code is not routed");
+        up.run();
+        vm.setEnv("FORGE_RESUME_PAUSED", "false");
+        assertTrue(AdminFacet(address(market)).paused(), "left paused");
+    }
+
     function test_RevertsUnlessAtRev033() public {
         placeAtVersion(address(market), 32);
         Rev034Upgrade up = new Rev034Upgrade();

@@ -186,7 +186,7 @@ contract Rev034EvaluatorRevisionTest is DiamondTestHelper {
     }
 
     function _finalizeAfterAppealWindow(bytes32 taskId) internal {
-        vm.warp(block.timestamp + APPEAL_WINDOW);
+        vm.warp(vm.getBlockTimestamp() + APPEAL_WINDOW);
         vm.prank(stranger);
         market.finalizeVerdict(taskId);
         _solvent();
@@ -260,7 +260,7 @@ contract Rev034EvaluatorRevisionTest is DiamondTestHelper {
             vm.warp(market.getTaskClock(taskId).revisionDueAt);
             _expectRevert(evaluator, _reviseData(taskId), ITMPCore.RevisionOpen.selector);
             // Past the lapse the superseded delivery is back under review and can be sent back again.
-            vm.warp(block.timestamp + 1);
+            vm.warp(vm.getBlockTimestamp() + 1);
             _revise(taskId);
             assertEq(market.getTaskClock(taskId).revisionsUsed, 2);
         }
@@ -302,7 +302,7 @@ contract Rev034EvaluatorRevisionTest is DiamondTestHelper {
         for (uint256 i; i < modes.length; ++i) {
             bytes32 taskId = _delivered(modes[i]);
             _revise(taskId);
-            vm.warp(block.timestamp + 1 days);
+            vm.warp(vm.getBlockTimestamp() + 1 days);
             uint256 at = block.timestamp;
             vm.expectEmit(true, true, false, true, address(market));
             emit ITMPCore.TaskSubmitted(taskId, worker, WORK2);
@@ -461,7 +461,7 @@ contract Rev034EvaluatorRevisionTest is DiamondTestHelper {
             vm.warp(market.getTaskClock(taskId).revisionDueAt + 1);
             assertEq(market.reviewDeadline(taskId), 0, "revision lapsed");
             // Once the evaluator times out, the requester's review window applies.
-            vm.warp(block.timestamp + EVAL_WINDOW);
+            vm.warp(vm.getBlockTimestamp() + EVAL_WINDOW);
             market.evaluatorTimeout(taskId);
             assertEq(market.reviewDeadline(taskId), block.timestamp + REVIEW_WINDOW, "requester review");
         }
@@ -524,7 +524,7 @@ contract Rev034EvaluatorRevisionTest is DiamondTestHelper {
             assertEq(c.revisionDueAt, 0, "revision cleared");
 
             // Timed out, then settled through the requester's lapsed review.
-            vm.warp(block.timestamp + REVIEW_WINDOW + 1);
+            vm.warp(vm.getBlockTimestamp() + REVIEW_WINDOW + 1);
             vm.prank(stranger);
             market.settleLapsedReview(taskId);
             assertEq(_status(taskId), uint8(ITMPCore.TaskStatus.Accepted), "timed out, then settled");
@@ -539,7 +539,7 @@ contract Rev034EvaluatorRevisionTest is DiamondTestHelper {
             bytes32 taskId = _delivered(modes[i]);
             _revise(taskId);
             _submit(taskId, WORK2);
-            vm.warp(block.timestamp + EVAL_WINDOW + 1);
+            vm.warp(vm.getBlockTimestamp() + EVAL_WINDOW + 1);
             market.evaluatorTimeout(taskId);
 
             _relay(requester, 0, _reviseData(taskId));
@@ -612,7 +612,7 @@ contract Rev034EvaluatorRevisionTest is DiamondTestHelper {
         _submit(taskId, WORK);
         _expectRevert(evaluator, _reviseData(taskId), ITMPCore.ReviewWindowShortened.selector);
         // One second later the resubmission itself could not be delivered before the latest expiry.
-        vm.warp(block.timestamp + 1);
+        vm.warp(vm.getBlockTimestamp() + 1);
         _expectRevert(evaluator, _reviseData(taskId), ITMPCore.RevisionsExhausted.selector);
         assertEq(market.getTaskClock(taskId).revisionsUsed, 0, "nothing recorded");
     }
