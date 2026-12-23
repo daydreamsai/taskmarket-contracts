@@ -109,6 +109,8 @@ abstract contract HookGasBase is DiamondTestHelper {
 
     function _callbackName(bytes4 selector) private pure returns (string memory) {
         if (selector == ITMPHookV2.beforeCreate.selector) return "beforeCreate";
+        if (selector == ITMPHookV2.beforeAssignEvaluator.selector) return "beforeAssignEvaluator";
+        if (selector == ITMPHookV2.beforeUpdate.selector) return "beforeUpdate";
         if (selector == ITMPHookV2.beforeClaim.selector) return "beforeClaim";
         if (selector == ITMPHookV2.beforeSelectWorker.selector) return "beforeSelectWorker";
         if (selector == ITMPHookV2.beforeSubmitProof.selector) return "beforeSubmitProof";
@@ -558,6 +560,20 @@ abstract contract HookGasSponsoredFlows is HookGasBase {
         );
         vm.warp(block.timestamp + 1 days + 1);
         market.finalizeVerdict(taskId);
+    }
+
+    // beforeAssignEvaluator and beforeUpdate. Both hooks refuse them while the task has a sponsorship, and
+    // the diamond only runs them on an Open task, which always has one, so no diamond action reaches the
+    // success path. The diamond is impersonated on a task id with no sponsorship; the callee frame costs
+    // the same as when the diamond dispatches it.
+    function test_gasTermsFreezeChecks() public recorded {
+        bytes32 taskId = keccak256("no sponsorship");
+        ITMPHookV2.TaskContextV2 memory ctx;
+        ctx.taskId = taskId;
+        vm.startPrank(address(market));
+        ITMPHookV2(_hookAddress()).beforeAssignEvaluator(taskId, ctx, evaluator, "");
+        ITMPHookV2(_hookAddress()).beforeUpdate(taskId, ctx, "");
+        vm.stopPrank();
     }
 
     // afterCancel.

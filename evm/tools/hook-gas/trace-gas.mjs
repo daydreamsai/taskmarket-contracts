@@ -22,6 +22,8 @@ const FRAME = /^(.*?)(├─|└─) \[(\d+)\] (GAS_[A-Z0-9_]+)::(\w+)\(/;
 const SLOTS = /^\s*GASSLOTS (GAS_[A-Z0-9_]+) (\w+) (\d+)/;
 const CALLBACKS = new Set([
   "beforeCreate",
+  "beforeAssignEvaluator",
+  "beforeUpdate",
   "beforeClaim",
   "beforeSelectWorker",
   "beforeSubmitProof",
