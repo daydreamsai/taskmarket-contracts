@@ -59,12 +59,19 @@ contract ReleaseClaimTest is DiamondTestHelper {
     }
 
     function _create(bytes4 mode, ITMPCore.TaskTerms memory t, address hook) internal returns (bytes32) {
+        return _createFor(mode, t, hook, DURATION);
+    }
+
+    function _createFor(bytes4 mode, ITMPCore.TaskTerms memory t, address hook, uint256 duration)
+        internal
+        returns (bytes32)
+    {
         address[] memory hooks = new address[](hook == address(0) ? 0 : 1);
         if (hook != address(0)) hooks[0] = hook;
         bytes memory data = abi.encodeCall(
             ITMPTerms.createTask,
             (
-                taskConfig(REWARD, DURATION, mode, DURATION, DURATION, bytes4(0)),
+                taskConfig(REWARD, duration, mode, duration, duration, bytes4(0)),
                 ITMPCore.HookConfig({ contracts: hooks, data: hex"" }),
                 ITMPCore.TaskContent({ contentHash: bytes32(0), contentURI: "", tags: new bytes32[](0) }),
                 noEvaluatorConfig(),
@@ -146,6 +153,36 @@ contract ReleaseClaimTest is DiamondTestHelper {
         assertGt(penalty, 0);
         _release(taskId);
         assertEq(usdc.balanceOf(worker), STAKE - penalty);
+    }
+
+    /// @dev The last free second and the cost one second later, from the vectors clients share.
+    function test_Release_MatchesSharedVectors() public {
+        string memory json = vm.readFile("./test/vectors/release-cost.json");
+        assertEq(vm.parseJsonUint(json, ".stake"), STAKE);
+        uint256[] memory durations = vm.parseJsonUintArray(json, ".duration");
+        uint256[] memory grace = vm.parseJsonUintArray(json, ".storedGraceBps");
+        uint256[] memory freeFor = vm.parseJsonUintArray(json, ".freeFor");
+        uint256[] memory cost = vm.parseJsonUintArray(json, ".costOneSecondLater");
+        uint256[] memory maxCost = vm.parseJsonUintArray(json, ".maxCost");
+        uint256[] memory lastWithin = vm.parseJsonUintArray(json, ".lastWithinMaxCost");
+        assertGt(durations.length, 0);
+        for (uint256 i; i < durations.length; ++i) {
+            ITMPCore.TaskTerms memory t = _terms();
+            t.releaseGraceBps = uint16(grace[i]);
+            assertEq(_penaltyAt(t, durations[i], freeFor[i]), 0, "free to the last second");
+            assertEq(_penaltyAt(t, durations[i], freeFor[i] + 1), cost[i], "cost one second later");
+            assertLe(_penaltyAt(t, durations[i], lastWithin[i]), maxCost[i], "within the most to its last second");
+            assertGt(_penaltyAt(t, durations[i], lastWithin[i] + 1), maxCost[i], "over it one second later");
+        }
+    }
+
+    function _penaltyAt(ITMPCore.TaskTerms memory t, uint256 duration, uint256 at) internal returns (uint256) {
+        bytes32 taskId = _createFor(TMP_CLAIM, t, address(0), duration);
+        _relay(worker, STAKE, abi.encodeCall(market.claimTask, (taskId, STAKE)));
+        vm.warp(vm.getBlockTimestamp() + at);
+        uint256 before = usdc.balanceOf(worker);
+        _release(taskId);
+        return STAKE - (usdc.balanceOf(worker) - before);
     }
 
     function test_Release_NoGrace_PenaltyFromClaim() public {
